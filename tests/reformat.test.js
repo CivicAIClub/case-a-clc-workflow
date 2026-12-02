@@ -10,6 +10,7 @@ const path = require('node:path');
 const { createSandbox } = require('./helpers/gas-sandbox');
 const { fakeServices } = require('./helpers/gas-services');
 const { fakeDocs, para, textOf, chipOf, linkOf, stylesOf, kindOf, tablesIn } = require('./helpers/fake-docs');
+const { applyFieldMask } = require('./helpers/field-mask');
 
 const OWNER = 'owner@pomfret.org';
 const FIXTURES = ['oct-2026-by-class-first', 'oct-2026-empty-week', 'oct-2026-empty-week-no-assignments-row', 'oct-2026-added-by-staff'];
@@ -43,7 +44,15 @@ function setup(weeks, opts) {
 }
 
 const pastTabs = (docs) => docs.service.Documents.get().tabs[0].childTabs[0].childTabs;
-const run = (t, dryRun) => t.ctx.reformatPastWeeksInDoc_('DOC1', { dryRun });
+// One Doc, the way App.gs runs it: each week's result arrives as soon as that week is done.
+function run(t, dryRun, more) {
+  const weeks = [];
+  let start = null;
+  const res = t.ctx.reformatPastWeeksInDoc_('DOC1', Object.assign({
+    dryRun, onStart: (info) => { start = JSON.parse(JSON.stringify(info)); }, onWeek: (w) => weeks.push(JSON.parse(JSON.stringify(w))),
+  }, more || {}));
+  return Object.assign({ weeks, leftovers: start ? start.leftovers : 0, start }, JSON.parse(JSON.stringify(res)));
+}
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
 // The tab as lines a person can check: each paragraph, and each table row with its cells. A chip is
@@ -280,7 +289,7 @@ test('reformatPastWeeksDryRun changes nothing and says what would happen to each
   assert.strictEqual(t.svc.props['busy.s1'], undefined, 'a dry run doesn\'t hold the row');
   const lines = log.split('\n');
   assert.strictEqual(lines[0], 'Dry run: nothing is changed. 1 student Doc.');
-  assert.strictEqual(lines[1], 'Avery Example: 2 week(s) in Past weeks');
+  assert.match(lines[1], /^Avery Example: 2 week\(s\) in Past weeks \(Doc read: \d+ KB\)$/);
   assert.strictEqual(lines[2], '  WOULD CONVERT  Week of Oct 26 – Nov 1, 2026 · 5 assignments · Status chips: 6 Done/Submitted, 6 In progress, 6 Need to Start · ' +
     '12 rows with a note · 8 staff rows · kept rows: 1 Now due Nov 30, 1 Not on Canvas, 1 No due date · 4 Priority labels dropped · 1 "Status was" note · ' +
     '2 "Day was" notes · comments: 1');
@@ -296,7 +305,7 @@ test('reformatPastWeeks holds the student\'s row while it works, and skips a Doc
   const log = t.ctx.reformatPastWeeks();
   assert.ok(held.length && held.every((h) => h), 'every write happens while the row is held');
   assert.strictEqual(t.svc.props['busy.s1'], undefined, 'and it is let go after');
-  assert.match(log, /\n {2}CONVERTED {6}Week of Oct 12 – Oct 18, 2026 · 0 assignments .*comments: unknown \(Drive did not list them\)\n/);
+  assert.match(log, /\n {2}Starting Week of Oct 12 – Oct 18, 2026\n {2}CONVERTED {6}Week of Oct 12 – Oct 18, 2026 · 0 assignments .*comments: unknown \(Drive did not list them\) \(Doc read: \d+ KB\)\n/);
   assert.match(log, /Done: 1 week\(s\) converted, 0 already new, 0 skipped, 0 failed; 0 Doc\(s\) skipped\.$/);
 
   const busy = setup([old('oct-2026-empty-week')]);
@@ -370,4 +379,158 @@ test('an assignment that comes back after its week was rewritten still gets its 
     // By Class had the two-line note (By Day only the first line); its copy wins, as for current weeks.
     notes: { [u(301)]: 'Turned in on paper\nGot it back Thursday', [u(306)]: 'Status was: Waiting on teacher. Asked on Friday' },
   });
+});
+
+// ---- Memory: small reads, one at a time (the live run of Dec 2 ran out of memory on full reads) ----
+
+// The same week under another title, so one Doc can hold it many times.
+const retitled = (tab, title) => Object.assign(JSON.parse(JSON.stringify(tab)), { tabProperties: { title } });
+const weekTitle = (n) => 'Week of Sep ' + n + ' – Sep ' + (n + 6) + ', 2026';
+
+test('a read for reformatPastWeeks has only Past weeks\' content, and every reader gives the same answers from it as from a full read', () => {
+  // Every old layout, and weeks each reader must still skip (a list, a heading link, a smart chip).
+  const variants = FIXTURES.map(old);
+  const list = old('oct-2026-by-class-first');
+  rowWith(tablesIn(list)[1], 'Cell diagram').tableCells[5].content[0].paragraph.bullet = { listId: 'kix.list1' };
+  const heading = old('oct-2026-by-class-first');
+  rowWith(tablesIn(heading)[1], 'Cell diagram').tableCells[5].content[0].paragraph.elements[0].textRun.textStyle.link = { headingId: 'h.abc' };
+  const chip = old('oct-2026-by-class-first');
+  rowWith(tablesIn(chip)[1], 'Cell diagram').tableCells[5].content[0].paragraph.elements.unshift({ person: { personProperties: { name: 'A Person' } } });
+  variants.push(retitled(list, weekTitle(1)), retitled(heading, weekTitle(2)), retitled(chip, weekTitle(3)));
+  // Narrower margins on one week, so its tables' width (468 pt by default) depends on the read too.
+  variants[0].documentTab.documentStyle.marginLeft = { magnitude: 54, unit: 'PT' };
+  // A real read starts every tab with a section break: it must survive the mask, or every week
+  // would look like it holds something other than text.
+  variants.forEach((v) => v.documentTab.body.content.unshift({ endIndex: 1, sectionBreak: { sectionStyle: { sectionType: 'CONTINUOUS' } } }));
+  const t = setup(variants);
+  // A current week next to Past weeks, with content of its own.
+  t.docs.find('t.home').childTabs.unshift({ tabProperties: { tabId: 't.now', title: 'Week of Dec 7 – Dec 13, 2026', parentTabId: 't.home' },
+    documentTab: { body: { content: [para('Week of Dec 7'), para('This week\'s work')] } }, childTabs: [] });
+  const mask = t.ctx.DOCS_GET_FIELDS_PAST_WEEKS;
+  const compare = (label) => {
+    const full = t.docs.service.Documents.get('DOC1', { includeTabsContent: true });
+    const masked = t.docs.service.Documents.get('DOC1', { includeTabsContent: true, fields: mask });
+    assert.ok(!masked.tabs[0].documentTab && !masked.tabs[0].childTabs[0].documentTab && !masked.tabs[0].childTabs[1].documentTab,
+      'the home tab, the current week and Past weeks itself give only their titles');
+    const weeks = (doc) => doc.tabs[0].childTabs[1].childTabs;
+    assert.strictEqual(weeks(masked).length, variants.length);
+    weeks(full).forEach((tab, i) => {
+      const small = weeks(masked)[i];
+      const at = label + ', ' + tab.tabProperties.title + ': ';
+      assert.deepStrictEqual(plain(t.ctx.readOldPastWeek_(small)), plain(t.ctx.readOldPastWeek_(tab)), at + 'readOldPastWeek_');
+      assert.deepStrictEqual(plain(t.ctx.readNewPastWeek_(small)), plain(t.ctx.readNewPastWeek_(tab)), at + 'readNewPastWeek_');
+      assert.strictEqual(t.ctx.tabAllText_(small), t.ctx.tabAllText_(tab), at + 'the text comments are matched against');
+      assert.strictEqual(t.ctx.tabContentWidth_(small), t.ctx.tabContentWidth_(tab), at + 'the page width');
+    });
+    return { full: JSON.stringify(full).length, masked: JSON.stringify(masked).length };
+  };
+  const before = compare('old layout');
+  assert.deepStrictEqual(plain(run(t)).weeks.map((w) => w.result), ['CONVERTED', 'CONVERTED', 'CONVERTED', 'CONVERTED', 'SKIP', 'SKIP', 'SKIP']);
+  const after = compare('rewritten');
+  assert.ok(before.masked < before.full * 0.7 && after.masked < after.full * 0.7, JSON.stringify({ before, after }));
+});
+
+test('every read in reformatPastWeeks and its dry run is that small read, and never falls back to a full one', () => {
+  const t = setup([old('oct-2026-added-by-staff'), old('oct-2026-by-class-first')]);
+  const reads = [];
+  const realGet = t.ctx.docsGet_;
+  t.ctx.docsGet_ = (id, opts, noFullRead) => { reads.push([opts && opts.fields, noFullRead]); return realGet(id, opts, noFullRead); };
+  // A leftover copy, and a week whose build fails the check: every path that reads.
+  const leftover = retitled(old('oct-2026-empty-week'), 'Week of Oct 26 – Nov 1, 2026 (updating)');
+  t.docs.find('t.past').childTabs.push(Object.assign(leftover, { tabProperties: { tabId: 't.left', title: leftover.tabProperties.title, parentTabId: 't.past' }, childTabs: [] }));
+  t.ctx.reformatPastWeeksDryRun();
+  const real = t.ctx.weekTabRequestsFromBlocks_;
+  let builds = 0;
+  t.ctx.weekTabRequestsFromBlocks_ = (tabId, blocks) => {
+    const reqs = real(tabId, blocks);
+    return ++builds === 1 ? reqs.filter((r) => !(r.updateTextStyle && r.updateTextStyle.textStyle.link)) : reqs;
+  };
+  const log = t.ctx.reformatPastWeeks();
+  assert.match(log, /FAILED .*Week of Oct 26/);
+  assert.match(log, /CONVERTED .*Week of Oct 5/);
+  assert.ok(reads.length >= 6, reads.length + ' reads');
+  assert.deepStrictEqual([...new Set(reads.map((r) => r[0]))], [t.ctx.DOCS_GET_FIELDS_PAST_WEEKS]);
+  assert.ok(reads.every((r) => r[1] === true), 'no full read even if Google refuses the mask');
+  // If Google does refuse it, nothing is read in full and nothing is written.
+  const refused = setup([old('oct-2026-empty-week')]);
+  const fullReads = [];
+  const realGet2 = refused.docs.service.Documents.get;
+  refused.docs.service.Documents.get = (id, opts) => {
+    if (opts && opts.fields) throw new Error('Invalid field selection');
+    fullReads.push(id);
+    return realGet2(id, opts);
+  };
+  assert.match(refused.ctx.reformatPastWeeks(), /FAILED {9}Avery Example: Invalid field selection/);
+  assert.deepStrictEqual(fullReads, []);
+  assert.strictEqual(refused.docs.batches.length, 0);
+});
+
+test('each line is logged as it happens: "Starting" before a week is written, so a run that dies says where it was', () => {
+  const t = setup([old('oct-2026-by-class-first'), old('oct-2026-empty-week')]);
+  const logged = t.sb.logs;
+  const lastLineAtWrite = [];
+  const realBatch = t.docs.service.Documents.batchUpdate;
+  t.docs.service.Documents.batchUpdate = (body) => { lastLineAtWrite.push(logged[logged.length - 1]); return realBatch(body); };
+  // The swap of the second week dies, the way the live run did (Apps Script stops the run).
+  let swaps = 0;
+  t.docs.service.Documents.batchUpdate = ((inner) => (body) => {
+    if (body.requests.some((r) => r.deleteTab) && body.requests.some((r) => r.updateDocumentTabProperties) && ++swaps === 2) throw new Error('Out of memory error.');
+    return inner(body);
+  })(t.docs.service.Documents.batchUpdate);
+  t.ctx.reformatPastWeeks();
+  assert.deepStrictEqual(logged.map((l) => l.replace(/ · .*/, '').replace(/\d+ KB/, 'N KB')), [
+    '1 student Doc.',
+    'Avery Example: 2 week(s) in Past weeks (Doc read: N KB)',
+    '  Starting Week of Oct 5 – Oct 11, 2026',
+    '  CONVERTED      Week of Oct 5 – Oct 11, 2026',
+    '  Starting Week of Oct 12 – Oct 18, 2026',
+    'FAILED         Avery Example: Out of memory error.',
+    'Done: 1 week(s) converted, 0 already new, 0 skipped, 0 failed; 1 Doc(s) skipped.',
+  ]);
+  assert.ok(lastLineAtWrite.slice(0, 3).every((l) => l === '  Starting Week of Oct 5 – Oct 11, 2026'), 'week 1 is written after its Starting line');
+  // Week 2's two writes (its tab, then its content; the swap died) come after its own Starting line.
+  assert.deepStrictEqual(lastLineAtWrite.slice(3), ['  Starting Week of Oct 12 – Oct 18, 2026', '  Starting Week of Oct 12 – Oct 18, 2026']);
+  // What the live run left: the week, and its copy right below it in the new layout. The next run
+  // deletes the copy before anything else, then rewrites the week.
+  assert.deepStrictEqual(pastTabs(t.docs).map((x) => x.tabProperties.title), [
+    'Week of Oct 5 – Oct 11, 2026', 'Week of Oct 12 – Oct 18, 2026', 'Week of Oct 12 – Oct 18, 2026 (updating)']);
+  assert.strictEqual(t.ctx.readOldPastWeek_(pastTabs(t.docs)[2]).state, 'new', 'the copy is in the new layout');
+  const firstWrite = [];
+  t.docs.service.Documents.batchUpdate = (body) => { firstWrite.push(body.requests); return realBatch(body); };
+  const next = t.ctx.reformatPastWeeks();
+  assert.deepStrictEqual(Object.keys(firstWrite[0][0]), ['deleteTab']);
+  assert.match(next, /2 week\(s\) in Past weeks; 1 copy\(ies\) left by a cut-off run deleted/);
+  assert.match(next, /ALREADY NEW {4}Week of Oct 5 /);
+  assert.match(next, /CONVERTED {6}Week of Oct 12 /);
+  assert.deepStrictEqual(pastTabs(t.docs).map((x) => x.tabProperties.title), ['Week of Oct 5 – Oct 11, 2026', 'Week of Oct 12 – Oct 18, 2026']);
+});
+
+test('one run rewrites at most 10 weeks, then says to run it again; the next run does the rest', () => {
+  const empty = old('oct-2026-empty-week');
+  const t = setup(Array.from({ length: 12 }, (_, i) => retitled(empty, weekTitle(i + 1))));
+  assert.strictEqual(t.ctx.REFORMAT_MAX_WEEKS_PER_RUN, 10);
+  const first = t.ctx.reformatPastWeeks();
+  assert.strictEqual((first.match(/CONVERTED/g) || []).length, 10);
+  assert.match(first, /Stopped after 10 weeks, the most one run does, at Avery Example\. Run reformatPastWeeks again to pick up where it stopped\.$/);
+  const second = t.ctx.reformatPastWeeks();
+  assert.strictEqual((second.match(/ALREADY NEW/g) || []).length, 10);
+  assert.strictEqual((second.match(/CONVERTED/g) || []).length, 2);
+  assert.doesNotMatch(second, /Stopped/);
+});
+
+test('the 10-week limit counts across students: a Doc reached with no weeks left in the run gets none', () => {
+  const t = setup([old('oct-2026-empty-week')]);
+  const res = run(t, false, { maxWeeks: 0 });
+  assert.deepStrictEqual([res.stopped, res.written, res.weeks.length], ['weeks', 0, 0]);
+  assert.strictEqual(t.docs.batches.length, 0);
+});
+
+test('a "Past weeks" tab that isn\'t directly under CLC Planner is left alone, with the reason', () => {
+  const t = setup([old('oct-2026-empty-week')]);
+  const past = t.docs.find('t.past');
+  t.docs.find('t.home').childTabs = [];
+  past.tabProperties.parentTabId = undefined;
+  t.docs.tabs.push(past);
+  assert.match(t.ctx.reformatPastWeeks(), /SKIP {11}Avery Example: its "Past weeks" tab isn't directly under CLC Planner, so it is left alone/);
+  assert.strictEqual(t.docs.batches.length, 0);
 });
