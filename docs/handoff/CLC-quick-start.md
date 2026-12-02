@@ -33,7 +33,7 @@ Every Doc is in the Google Drive folder **AutoPlanner – CLC Student Planners**
 - Each Doc is called "*Student Name* - CLC Assignments".
 - Inside the folder, each CLC teacher has their own folder, named with their full name. A student's Doc is in their CLC teacher's folder, or loose in the main folder if they don't have one (**Unassigned**).
 - The **CLC Planner** tab at the top is a one-page summary: how many assignments each class has this week, when each is next due, and a link to this week's tab. On **Saturday and Sunday** it shows the **coming week** instead, and how many assignments are due that weekend.
-- Open the **Document tabs** sidebar on the left to see one tab per week under **CLC Planner**.
+- Open the **Document tabs** sidebar on the left to see one tab per week under **CLC Planner**, earliest week at the top. A week with nothing due on Canvas (a break week) has no tab.
 - Each week tab has three parts:
   - **By Day** is the to-do list: Monday to Friday, each day with its Canvas assignments, your own to-dos, and a blank **+ Add a to-do** row.
   - **Weekend plan** has a **Saturday** and a **Sunday** table (Morning, Afternoon, Evening) for you to fill in.

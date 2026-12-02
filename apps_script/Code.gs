@@ -5,9 +5,10 @@
  * and returns { docUrl, documentId }. `schedule` is the shape Canvas.gs builds: `weeks`,
  * `total_assignments`, `generated_at`, `studentFullName`, and optional `documentId`.
  *
- * Week tabs are created with Docs API `addDocumentTab` (appended under CLC Planner so
- * calendar weeks appear **earliest at the top**, latest at the bottom). Tab bodies use
- * **only** Docs API `batchUpdate` (DocumentApp cannot reliably resolve nested tabs by ID).
+ * Week tabs are created with Docs API `addDocumentTab` under CLC Planner, in date order: earliest
+ * at the top, latest at the bottom, then "Past weeks" (see weekTabInsertIndex_ and sortWeekTabs_).
+ * Tab bodies use **only** Docs API `batchUpdate` (DocumentApp cannot reliably resolve nested tabs
+ * by ID).
  *
  * Script Property DOCS_FOLDER_ID (ID or folder URL): new Docs are created in that folder, and
  * while it is set only Docs inside it can be updated.
@@ -301,8 +302,28 @@ var DOCS_GET_FIELDS_WITH_PAST = 'tabs(tabProperties,' + DOCS_READ_TAB + ',childT
   ',childTabs(tabProperties,' + DOCS_READ_TAB + ')))';
 var docsGetFieldsRejected_ = false; // set if Google ever refuses DOCS_GET_FIELDS; then reads are full
 
-/** Docs.Documents.get with retries when Google returns quota / rate limit errors. */
-function docsGet_(docId, opts) {
+/**
+ * What reformatPastWeeks reads (see readOldPastWeek_ and readNewPastWeek_): the content of the week
+ * tabs inside Past weeks (the third tab level) and nothing else of the other tabs but their titles.
+ * In it: the text, links, text styles and Status chips, whether a paragraph is in a list, each cell's
+ * background (the class colors) and the page size. Every paragraph and cell element keeps its
+ * positions, so a chip, picture or smart link still shows up as something that isn't text. A full
+ * read of a Doc with a term of weeks is about 2.5 MB, and holding two or three of them ran Apps
+ * Script out of memory (live, Dec 2026).
+ */
+var DOCS_READ_PAST_PARAGRAPH = 'paragraph(bullet/listId,elements(startIndex,endIndex,' + DOCS_READ_TEXT_RUN + ',' + DOCS_READ_DROPDOWN + '))';
+var DOCS_READ_PAST_TABLE = 'table(rows,columns,tableRows(startIndex,endIndex,tableCells(startIndex,endIndex,' +
+  'tableCellStyle/backgroundColor,content(startIndex,endIndex,' + DOCS_READ_PAST_PARAGRAPH + '))))';
+var DOCS_READ_PAST_TAB = 'documentTab(documentStyle(pageSize,marginLeft,marginRight),body/content(startIndex,endIndex,' +
+  DOCS_READ_PAST_PARAGRAPH + ',' + DOCS_READ_PAST_TABLE + ',sectionBreak/sectionStyle/sectionType))';
+var DOCS_GET_FIELDS_PAST_WEEKS = 'tabs(tabProperties,childTabs(tabProperties,childTabs(tabProperties,' + DOCS_READ_PAST_TAB + ')))';
+
+/**
+ * Docs.Documents.get with retries when Google returns quota / rate limit errors. A read with a
+ * fields mask that Google refuses twice becomes a full read, unless `noFullRead` is set: then the
+ * error is thrown (reformatPastWeeks can't afford a full read).
+ */
+function docsGet_(docId, opts, noFullRead) {
   var options = opts ||
     (docsGetFieldsRejected_ ? { includeTabsContent: true } : { includeTabsContent: true, fields: DOCS_GET_FIELDS });
   var lastErr;
@@ -329,6 +350,7 @@ function docsGet_(docId, opts) {
           Utilities.sleep(1000);
           continue;
         }
+        if (noFullRead) throw e;
         // Never let the shorter read break an update: try a full read.
         fellBack = true;
         options = { includeTabsContent: true };
@@ -627,6 +649,8 @@ function upsertPlannerDocument_(data) {
   if (moveWeekTabsBack_(docId, parentTabId, weekKeys.map(function (k) { return buildWeekTabTitle_(k, weeks[k].week_label); }), current)) {
     current = docsGet_(docId);
   }
+  // Week tabs out of date order (a Doc from before weekTabInsertIndex_) go back in order.
+  if (sortWeekTabs_(docId, parentTabId, current)) current = docsGet_(docId);
 
   // Read every current and upcoming week's Status and Notes before any tab is rebuilt, so they
   // follow an assignment that moved to another week.
@@ -710,12 +734,7 @@ function upsertPlannerDocument_(data) {
     if (existingWeekTabId) {
       tabId = existingWeekTabId;
     } else {
-      tabId = addWeekChildTab_(
-        docId,
-        parentTabId,
-        tabTitle,
-        nextChildTabInsertIndex_(parentJson)
-      );
+      tabId = addWeekChildTab_(docId, parentTabId, tabTitle, weekTabInsertIndex_(parentJson, weekKey));
       probe = null;
     }
 
@@ -938,7 +957,56 @@ function findChildTabIdByTitle_(parentTabJson, title) {
   return null;
 }
 
-/** Where a new week tab goes: after the other weeks, but before the "Past weeks" tab (kept last). */
+/**
+ * Where a new week tab goes in date order: above the first week tab that comes after it, or else
+ * above "Past weeks" (kept last). A later week can get its tab first (a project due in three weeks
+ * is posted before anything for next week), so "after the other weeks" isn't enough: that put the
+ * week of Dec 14 above Nov 30 and Dec 7 in a live Doc (Dec 2026).
+ */
+function weekTabInsertIndex_(parentTabJson, weekKey) {
+  var kids = (parentTabJson && parentTabJson.childTabs) || [];
+  for (var i = 0; i < kids.length; i++) {
+    var title = (kids[i].tabProperties || {}).title;
+    var key = weekKeyFromTabTitle_(title);
+    if (title === PAST_WEEKS_TITLE || (key && key > weekKey)) return i;
+  }
+  return kids.length;
+}
+
+/**
+ * Puts the week tabs under CLC Planner back in date order if they aren't (a Doc from before
+ * weekTabInsertIndex_). Each week, earliest first, moves into the next place a week tab has now,
+ * so other tabs and "Past weeks" keep their places. Only tabs move: nothing in them changes, and
+ * nothing inside Past weeks is touched. Gives back how many tabs moved.
+ */
+function sortWeekTabs_(docId, parentTabId, readDoc) {
+  var parent = findTabJsonById_(readDoc, parentTabId);
+  var order = ((parent && parent.childTabs) || []).map(function (t) {
+    return { id: t.tabProperties.tabId, key: weekKeyFromTabTitle_(t.tabProperties.title) };
+  });
+  var slots = [];
+  order.forEach(function (t, i) { if (t.key) slots.push(i); });
+  var sorted = order.filter(function (t) { return t.key; }).sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+  var moves = [];
+  sorted.forEach(function (week, k) {
+    var at = order.indexOf(week);
+    if (at === slots[k]) return;
+    // The places before slots[k] already hold earlier weeks or other tabs, so this is always a
+    // move up: the same index whether Docs counts it before or after taking the tab out.
+    order.splice(at, 1);
+    order.splice(slots[k], 0, week);
+    moves.push({
+      updateDocumentTabProperties: {
+        tabProperties: { tabId: week.id, parentTabId: parentTabId, index: slots[k] },
+        fields: 'parentTabId,index',
+      },
+    });
+  });
+  if (moves.length) docsBatchUpdate_(docId, moves);
+  return moves.length;
+}
+
+/** Where a tab goes after the other weeks, but before the "Past weeks" tab (kept last). */
 function nextChildTabInsertIndex_(parentTabJson) {
   var kids = (parentTabJson && parentTabJson.childTabs) || [];
   for (var i = 0; i < kids.length; i++) {
@@ -3309,6 +3377,10 @@ var OLD_DEFAULT_COLOR = '#EAEDED';
 var TIME_TEXT = /^\d{1,2}:\d{2}\s?[AaPp][Mm]$/;
 // A week is only started with at least this long left in the run (a week takes well under a minute).
 var REFORMAT_RESERVE_MS = 90 * 1000;
+// The most weeks one run rewrites. The biggest Doc has 7 old weeks, so it fits in one run with room
+// to spare; the next run picks up where this one stopped. Each week holds one Past weeks read at a
+// time, so this bounds the run's length more than its memory.
+var REFORMAT_MAX_WEEKS_PER_RUN = 10;
 
 function tabBodyContent_(tabJson) {
   return (tabJson && tabJson.documentTab && tabJson.documentTab.body && tabJson.documentTab.body.content) || [];
@@ -3852,50 +3924,49 @@ function pastWeekDifference_(want, got) {
 
 /**
  * Rewrites one old week in Past weeks: builds the new copy next to it under a temporary title, reads
- * the Doc back in full, and compares the copy with `week` (the record read from the old tab before).
- * Only if they match does the copy take the old tab's title and place, in one batch. Otherwise the
- * copy is deleted and the old tab stays exactly as it was. Gives back { ok, problem, read } where
- * `read` is the Doc as it is afterwards (null if unknown).
+ * the Doc back (only Past weeks' content, see readForReformat_), and compares the copy with
+ * `job.week`, the record read from the old tab before. Only if they match does the copy take the old
+ * tab's title and place, in one batch. Otherwise the copy is deleted and the old tab stays exactly as
+ * it was. `job` is what the caller kept from its read, so no other read is held while this one is
+ * taken: { pastId, weekTabId, title, index (the old tab's place in Past weeks), width, week }.
+ * Gives back { ok, problem, read, readKb }: `read` is the Doc as it is afterwards (null if unknown).
  */
-function reformatPastWeekTab_(docId, docJson, pastTabId, weekTabId, week) {
-  var past = findTabJsonById_(docJson, pastTabId);
-  var weekTab = findTabJsonById_(docJson, weekTabId);
-  var title = weekTab.tabProperties.title;
-  var temp = title + UPDATING_SUFFIX;
-  var at = (past.childTabs || []).map(function (t) { return t.tabProperties.tabId; }).indexOf(weekTabId);
-  var stale = findTabByTitleAnywhere_(docJson, temp);
-  if (stale) docsBatchUpdate_(docId, [{ deleteTab: { tabId: stale.tabProperties.tabId } }]);
-  var newId = addWeekChildTab_(docId, pastTabId, temp, at + 1);
+function reformatPastWeekTab_(docId, job) {
+  var temp = job.title + UPDATING_SUFFIX;
+  var newId = addWeekChildTab_(docId, job.pastId, temp, job.index + 1);
   var problem = '';
   var read = null;
+  var readKb = 0;
   try {
     sleepDocsChunkGap_();
-    batchUpdateChunked_(docId, weekTabRequestsFromBlocks_(newId, pastWeekBlocks_(week, tabContentWidth_(weekTab))));
-    read = docsGet_(docId, { includeTabsContent: true });
+    batchUpdateChunked_(docId, weekTabRequestsFromBlocks_(newId, pastWeekBlocks_(job.week, job.width)));
+    read = readForReformat_(docId);
+    readKb = docReadKb_(read);
     // The old tab once more: if someone typed in it meanwhile, the copy is out of date.
-    var oldNow = readOldPastWeek_(findTabJsonById_(read, weekTabId));
-    if (oldNow.state !== 'old' || pastWeekDifference_(week, oldNow.week)) {
+    var oldNow = readOldPastWeek_(findTabJsonById_(read, job.weekTabId));
+    if (oldNow.state !== 'old' || pastWeekDifference_(job.week, oldNow.week)) {
       problem = 'the week changed while it was being rewritten (run reformatPastWeeks again)';
     } else {
       var built = readNewPastWeek_(findTabJsonById_(read, newId));
-      problem = built.problem || pastWeekDifference_(week, built.week);
+      problem = built.problem || pastWeekDifference_(job.week, built.week);
     }
   } catch (err) {
     problem = String((err && err.message) || err);
   }
   if (problem) {
+    read = null;
     try {
       docsBatchUpdate_(docId, [{ deleteTab: { tabId: newId } }]);
     } catch (err2) {
       problem += '. The copy "' + temp + '" could not be deleted; the next reformatPastWeeks run deletes it';
     }
-    return { ok: false, problem: problem, read: null };
+    return { ok: false, problem: problem, read: null, readKb: readKb };
   }
   docsBatchUpdate_(docId, [
-    { deleteTab: { tabId: weekTabId } },
-    { updateDocumentTabProperties: { tabProperties: { tabId: newId, title: title }, fields: 'title' } },
+    { deleteTab: { tabId: job.weekTabId } },
+    { updateDocumentTabProperties: { tabProperties: { tabId: newId, title: job.title }, fields: 'title' } },
   ]);
-  return { ok: true, problem: '', read: swapInRead_(read, pastTabId, weekTabId, newId, title) };
+  return { ok: true, problem: '', read: swapInRead_(read, job.pastId, job.weekTabId, newId, job.title), readKb: readKb };
 }
 
 /**
@@ -3949,56 +4020,115 @@ function commentsInTab_(quotes, tabJson) {
   return quotes.filter(function (q) { var t = squash(q); return t && text.indexOf(t) >= 0; }).length;
 }
 
+/** A read for reformatPastWeeks: Past weeks' content only (DOCS_GET_FIELDS_PAST_WEEKS), never a full read. */
+function readForReformat_(docId) {
+  return docsGet_(docId, { includeTabsContent: true, fields: DOCS_GET_FIELDS_PAST_WEEKS }, true);
+}
+
+/** The size of a read, in KB, for the log. */
+function docReadKb_(docJson) {
+  return Math.round(JSON.stringify(docJson).length / 1024);
+}
+
 /**
- * Every week in one Doc's Past weeks, newest first: [{ title, result, detail, stats, comments }],
- * where result is 'WOULD CONVERT' or 'CONVERTED', 'ALREADY NEW', 'SKIP' or 'FAILED'. opts:
- *   dryRun:      change nothing
- *   msLeft():    how long the run may still take; it stops between weeks when that's under
- *                REFORMAT_RESERVE_MS, and says so with { stopped: true }
- *   beforeWeek(): called before a week is written (App.gs keeps the student's row held with it)
- * Copies left by a run that was cut off are deleted first (their week is still there, untouched).
+ * The "Past weeks" tab directly under a root tab (CLC Planner), where archivePastWeeks_ makes it, or
+ * null. Only its weeks' content is in a read for reformatPastWeeks (the third tab level).
+ */
+function pastWeeksTabOf_(docJson) {
+  var found = null;
+  (docJson.tabs || []).forEach(function (root) {
+    (root.childTabs || []).forEach(function (t) {
+      if (!found && (t.tabProperties || {}).title === PAST_WEEKS_TITLE) found = t;
+    });
+  });
+  return found;
+}
+
+/**
+ * Every week in one Doc's Past weeks, newest first. Each week's result, { title, result, detail,
+ * stats, comments, readKb }, goes to opts.onWeek as soon as that week is done; result is
+ * 'WOULD CONVERT' or 'CONVERTED', 'ALREADY NEW', 'SKIP' or 'FAILED'. opts:
+ *   dryRun:          change nothing
+ *   onStart(info):   called once the Doc is read: { weeks, leftovers, readKb }, or { problem }
+ *   beforeWeek(title): called before a week is written (App.gs logs "Starting" and keeps the
+ *                    student's row held with it)
+ *   msLeft():        how long the run may still take; it stops between weeks when that's under
+ *                    REFORMAT_RESERVE_MS
+ *   maxWeeks:        it stops between weeks once it has written this many (0: before the first)
+ * Gives back { converted, written, stopped } (stopped: 'time', 'weeks' or ''). Copies left by a run
+ * that was cut off are deleted first (their week is still there, untouched). Only one read of the
+ * Doc is held at a time: each week keeps what it needs from the read and lets it go before the next.
  */
 function reformatPastWeeksInDoc_(docId, opts) {
   var o = opts || {};
-  var out = { weeks: [], stopped: false, leftovers: 0 };
-  var read = docsGet_(docId, { includeTabsContent: true });
-  var past = findTabByTitleAnywhere_(read, PAST_WEEKS_TITLE);
-  if (!past) return out;
+  var note = function (fn, value) { if (fn) fn(value); };
+  var out = { converted: 0, written: 0, stopped: '' };
+  var read = readForReformat_(docId);
+  var readKb = docReadKb_(read);
+  var past = pastWeeksTabOf_(read);
+  if (!past) {
+    var elsewhere = findTabByTitleAnywhere_(read, PAST_WEEKS_TITLE);
+    note(o.onStart, elsewhere
+      ? { problem: 'its "' + PAST_WEEKS_TITLE + '" tab isn\'t directly under ' + PARENT_TAB_TITLE + ', so it is left alone' }
+      : { weeks: 0, leftovers: 0, readKb: readKb });
+    return out;
+  }
   var pastId = past.tabProperties.tabId;
   var isLeftover = function (t) {
     var title = t.tabProperties.title || '';
     var base = title.slice(0, -UPDATING_SUFFIX.length);
     return title.slice(-UPDATING_SUFFIX.length) === UPDATING_SUFFIX && !!findChildTabIdByTitle_(past, base);
   };
-  var leftovers = (past.childTabs || []).filter(isLeftover);
-  out.leftovers = leftovers.length;
+  var leftovers = (past.childTabs || []).filter(isLeftover).map(function (t) { return t.tabProperties.tabId; });
   if (leftovers.length && !o.dryRun) {
-    docsBatchUpdate_(docId, leftovers.map(function (t) { return { deleteTab: { tabId: t.tabProperties.tabId } }; }));
-    read = docsGet_(docId, { includeTabsContent: true });
+    past = null;
+    read = null;
+    docsBatchUpdate_(docId, leftovers.map(function (id) { return { deleteTab: { tabId: id } }; }));
+    read = readForReformat_(docId);
+    readKb = docReadKb_(read);
     past = findTabJsonById_(read, pastId);
   }
-  var quotes = docCommentQuotes_(docId);
-  var ids = (past.childTabs || []).filter(function (t) { return o.dryRun ? !isLeftover(t) : true; })
+  var ids = (past.childTabs || []).filter(function (t) { return leftovers.indexOf(t.tabProperties.tabId) < 0; })
     .map(function (t) { return t.tabProperties.tabId; });
+  past = null;
+  note(o.onStart, { weeks: ids.length, leftovers: leftovers.length, readKb: readKb });
+  var quotes = docCommentQuotes_(docId);
   for (var i = 0; i < ids.length; i++) {
     var tab = findTabJsonById_(read, ids[i]);
     if (!tab) continue;
     var found = readOldPastWeek_(tab);
-    var entry = { title: tab.tabProperties.title, result: '', detail: '', stats: found.stats || null, comments: commentsInTab_(quotes, tab) };
-    out.weeks.push(entry);
-    if (found.state === 'new') { entry.result = 'ALREADY NEW'; continue; }
-    if (found.state === 'skip') { entry.result = 'SKIP'; entry.detail = found.reason; continue; }
-    if (o.dryRun) { entry.result = 'WOULD CONVERT'; continue; }
-    if (o.msLeft && o.msLeft() < REFORMAT_RESERVE_MS) {
-      out.weeks.pop();
-      out.stopped = true;
-      break;
+    var entry = { title: tab.tabProperties.title, result: '', detail: '', stats: found.stats || null, comments: commentsInTab_(quotes, tab), readKb: 0 };
+    if (found.state !== 'old' || o.dryRun) {
+      entry.result = found.state === 'new' ? 'ALREADY NEW' : found.state === 'skip' ? 'SKIP' : 'WOULD CONVERT';
+      entry.detail = found.reason || '';
+      note(o.onWeek, entry);
+      continue;
     }
-    if (o.beforeWeek) o.beforeWeek();
-    var done = reformatPastWeekTab_(docId, read, pastId, ids[i], found.week);
+    if (o.msLeft && o.msLeft() < REFORMAT_RESERVE_MS) { out.stopped = 'time'; break; }
+    if (typeof o.maxWeeks === 'number' && out.written >= o.maxWeeks) { out.stopped = 'weeks'; break; }
+    note(o.beforeWeek, entry.title);
+    // Keep only what this week needs, and let the read go before the next one is taken.
+    var siblings = findTabJsonById_(read, pastId).childTabs || [];
+    var job = {
+      pastId: pastId,
+      weekTabId: ids[i],
+      title: entry.title,
+      index: siblings.map(function (t) { return t.tabProperties.tabId; }).indexOf(ids[i]),
+      width: tabContentWidth_(tab),
+      week: found.week,
+    };
+    siblings = null;
+    tab = null;
+    found = null;
+    read = null;
+    var done = reformatPastWeekTab_(docId, job);
+    out.written++;
+    if (done.ok) out.converted++;
     entry.result = done.ok ? 'CONVERTED' : 'FAILED';
     entry.detail = done.problem;
-    read = done.read || docsGet_(docId, { includeTabsContent: true });
+    entry.readKb = done.readKb;
+    note(o.onWeek, entry);
+    read = done.read || readForReformat_(docId);
   }
   return out;
 }

@@ -22,7 +22,7 @@ CLC staff spend hours each week logging into individual student Canvas accounts 
 
 CLC staff open one web page, signed in with their Pomfret Google account. They add each student once by pasting the student's Canvas access token. AutoPlanner then keeps **one Google Doc per student** in a shared Drive folder.
 
-- Each Doc has one tab per week, with three parts. The layout is written down at the top of `apps_script/Code.gs`.
+- Each Doc has one tab per week that has work due, in date order (earliest at the top), with three parts. The layout is written down at the top of `apps_script/Code.gs`. A week with nothing due on Canvas, such as a break week, gets no tab.
   - **By Day** is the working to-do list: Monday to Friday, each day with its Canvas assignments, then staff's own to-dos, then a blank "+ Add a to-do" row. Columns: Assignment, Class, Status, Notes.
   - **Weekend plan** has a Saturday and a Sunday table (Morning, Afternoon, Evening, with Assignment and Notes) that staff fill in. AutoPlanner never changes them.
   - **By Class** has a table for every class with work due (Assignment, Due, Status, Notes), then one line naming the classes with nothing due.
@@ -142,7 +142,9 @@ Other functions you can run from the editor (they only run for the owner):
 - **Reformatting old Past weeks.** Weeks filed before November 2026 keep the old layout (Priority column, typed Status, "Added by staff" table). Run once, in this order:
   - **reformatPastWeeksDryRun** changes nothing. For every student it logs each week in Past weeks as `WOULD CONVERT`, `ALREADY NEW` or `SKIP (reason)`, with counts: assignments, Status chips by choice, notes, staff rows, kept rows, Priority labels dropped, "Status was" notes, and comments on the tab.
   - **reformatPastWeeks** rewrites each old week in the new layout using only what is written in that tab (never Canvas or saved Statuses). Every title, link, class, day, due time, Status, note and staff row stays as it was; only the tables and their look change. The Priority labels (Today, Past due, ...) are the one thing dropped. Each week is built as a copy, read back and compared row by row with the old one, and swapped in only if everything matches; otherwise the old tab stays exactly as it was and the log says `FAILED` with the first difference.
-  - It holds each student's row while it works, so no update writes that Doc at the same time, and it only touches Docs in `DOCS_FOLDER_ID`. If it stops before the time limit, run it again: weeks already done say `ALREADY NEW`.
+  - It holds each student's row while it works, so no update writes that Doc at the same time, and it only touches Docs in `DOCS_FOLDER_ID`.
+  - One run rewrites at most 10 weeks, and stops earlier if the time limit is near. Run it again until the log ends with `Done`: weeks already done say `ALREADY NEW`.
+  - It reads only Past weeks' content, one read at a time (a full read of a Doc with a term of weeks is about 2.5 MB, and the first live run ran out of memory holding several). Each line is logged as it happens: `Starting <week>` before a week is written, then its result and the size of the read, so if a run dies, its last line says where it was. A copy left by a run that died is deleted at the start of the next run.
   - Comments on an old week lose their place in the text when the tab is replaced (Google keeps them in the comment list); the log counts them first.
 
 ## Tests

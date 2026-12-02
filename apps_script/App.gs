@@ -1560,47 +1560,48 @@ function reformatPastWeeksRun_(dryRun) {
   var folder = getDocsFolder_();
   if (!folder) throw new Error('DOCS_FOLDER_ID is not set. reformatPastWeeks only changes Docs in the shared folder.');
   var lines = [];
+  // Every line goes to the log as soon as it's known, so if a run dies, its last line says where.
   var log = function (line) { lines.push(line); Logger.log(line); };
-  var totals = { CONVERTED: 0, 'WOULD CONVERT': 0, 'ALREADY NEW': 0, SKIP: 0, FAILED: 0 };
-  var docsSkipped = 0;
-  var stoppedAt = '';
+  var totals = { CONVERTED: 0, 'WOULD CONVERT': 0, 'ALREADY NEW': 0, SKIP: 0, FAILED: 0, docsSkipped: 0, written: 0 };
+  var stopped = null;
   var students = listStudents_().filter(function (s) { return s.docId; });
   log((dryRun ? 'Dry run: nothing is changed. ' : '') + students.length + ' student Doc' + (students.length === 1 ? '' : 's') + '.');
-  for (var i = 0; i < students.length && !stoppedAt; i++) {
+  for (var i = 0; i < students.length && !stopped; i++) {
+    var name = students[i].name || 'Student';
     if (msLeftInExecution_() < REFORMAT_RESERVE_MS) {
-      stoppedAt = students[i].name || 'Student';
+      stopped = { why: 'time', at: name };
       break;
     }
-    var done = reformatStudentPastWeeks_(students[i], folder, dryRun);
-    done.lines.forEach(log);
-    done.results.forEach(function (r) { totals[r]++; });
-    if (done.skipped) docsSkipped++;
-    if (done.stopped) stoppedAt = students[i].name || 'Student';
+    var why = reformatStudentPastWeeks_(students[i], folder, dryRun, totals, log);
+    if (why) stopped = { why: why, at: name };
   }
   log(dryRun
     ? 'Dry run done: ' + totals['WOULD CONVERT'] + ' week(s) would be converted, ' + totals['ALREADY NEW'] + ' already new, ' +
-        totals.SKIP + ' skipped; ' + docsSkipped + ' Doc(s) skipped.'
+        totals.SKIP + ' skipped; ' + totals.docsSkipped + ' Doc(s) skipped.'
     : 'Done: ' + totals.CONVERTED + ' week(s) converted, ' + totals['ALREADY NEW'] + ' already new, ' + totals.SKIP + ' skipped, ' +
-        totals.FAILED + ' failed; ' + docsSkipped + ' Doc(s) skipped.');
-  if (stoppedAt) {
-    log('Stopped before the time limit, at ' + stoppedAt + '. Run ' + (dryRun ? 'reformatPastWeeksDryRun' : 'reformatPastWeeks') +
+        totals.FAILED + ' failed; ' + totals.docsSkipped + ' Doc(s) skipped.');
+  if (stopped) {
+    log((stopped.why === 'weeks'
+      ? 'Stopped after ' + REFORMAT_MAX_WEEKS_PER_RUN + ' weeks, the most one run does, at '
+      : 'Stopped before the time limit, at ') + stopped.at + '. Run ' + (dryRun ? 'reformatPastWeeksDryRun' : 'reformatPastWeeks') +
       ' again to pick up where it stopped.');
   }
   return lines.join('\n');
 }
 
 /**
- * One student's Doc: { lines, results, skipped, stopped }. Only a Doc inside DOCS_FOLDER_ID that
- * isn't in the trash is read. For the real run the student's row is held, the way an update holds
- * it, so no update writes the Doc at the same time.
+ * One student's Doc. Each line is logged as it happens, and `totals` counts the results. Only a Doc
+ * inside DOCS_FOLDER_ID that isn't in the trash is read. For the real run the student's row is held,
+ * the way an update holds it, so no update writes the Doc at the same time. Gives back why the run
+ * should stop here ('time' or 'weeks'), or ''.
  */
-function reformatStudentPastWeeks_(student, folder, dryRun) {
+function reformatStudentPastWeeks_(student, folder, dryRun, totals, log) {
   var name = student.name || 'Student';
-  var out = { lines: [], results: [], skipped: false, stopped: false };
+  var pad = function (word) { return (word + '              ').slice(0, 14); };
   var skipDoc = function (why) {
-    out.lines.push('SKIP           ' + name + ': ' + why);
-    out.skipped = true;
-    return out;
+    log(pad('SKIP') + ' ' + name + ': ' + why);
+    totals.docsSkipped++;
+    return '';
   };
   try {
     assertDocIsInFolder_(student.docId, folder);
@@ -1613,25 +1614,35 @@ function reformatStudentPastWeeks_(student, folder, dryRun) {
     var res = reformatPastWeeksInDoc_(student.docId, {
       dryRun: dryRun,
       msLeft: msLeftInExecution_,
-      // An update treats a row held longer than APP_STUDENT_BUSY_MS as free, so keep it fresh.
-      beforeWeek: function () { props.setProperty('busy.' + student.id, String(Date.now())); },
+      maxWeeks: REFORMAT_MAX_WEEKS_PER_RUN - totals.written,
+      onStart: function (info) {
+        if (info.problem) return skipDoc(info.problem);
+        log(name + ': ' + (info.weeks ? info.weeks + ' week(s) in Past weeks' : 'no Past weeks yet') +
+          (info.leftovers ? '; ' + info.leftovers + ' copy(ies) left by a cut-off run ' + (dryRun ? 'would be deleted' : 'deleted') : '') +
+          ' (Doc read: ' + info.readKb + ' KB)');
+      },
+      beforeWeek: function (title) {
+        log('  Starting ' + title);
+        // An update treats a row held longer than APP_STUDENT_BUSY_MS as free, so keep it fresh.
+        props.setProperty('busy.' + student.id, String(Date.now()));
+      },
+      onWeek: function (w) {
+        var detail = w.detail ? ': ' + w.detail : '';
+        var counts = w.result === 'ALREADY NEW' ? '' : ' · ' + pastWeekStatsText_(w.stats, w.comments);
+        var size = w.readKb ? ' (Doc read: ' + w.readKb + ' KB)' : '';
+        log('  ' + pad(w.result) + ' ' + w.title + detail + counts + size);
+        totals[w.result]++;
+      },
     });
-    out.lines.push(name + ': ' + (res.weeks.length ? res.weeks.length + ' week(s) in Past weeks' : 'no Past weeks yet') +
-      (res.leftovers ? '; ' + res.leftovers + ' copy(ies) left by a cut-off run ' + (dryRun ? 'would be deleted' : 'deleted') : ''));
-    res.weeks.forEach(function (w) {
-      var detail = w.detail ? ': ' + w.detail : '';
-      var counts = w.result === 'ALREADY NEW' ? '' : ' · ' + pastWeekStatsText_(w.stats, w.comments);
-      out.lines.push('  ' + (w.result + '              ').slice(0, 14) + ' ' + w.title + detail + counts);
-      out.results.push(w.result);
-    });
-    out.stopped = res.stopped;
+    totals.written += res.written;
+    return res.stopped;
   } catch (err) {
-    out.lines.push('FAILED         ' + name + ': ' + String(err.message || err).slice(0, 300));
-    out.skipped = true;
+    log(pad('FAILED') + ' ' + name + ': ' + String(err.message || err).slice(0, 300));
+    totals.docsSkipped++;
+    return '';
   } finally {
     if (!dryRun) props.deleteProperty('busy.' + student.id);
   }
-  return out;
 }
 
 // =====================================================================================

@@ -1860,3 +1860,58 @@ test('notes follow an assignment to its new week; the typed value wins; past wee
   assert.strictEqual(texts.filter((x) => x === 'Turned in late').length, 2);
   assert.ok(!texts.includes('Complete') && !texts.includes('Done/Submitted'), 'the Status is the chip, not text');
 });
+
+test('a week that gets its tab after a later week goes above it: week tabs stay in date order (live Doc, Dec 2026)', () => {
+  const { docs, at, update } = clockSetup();
+  const titles = () => docs.titles('t.0').map((x) => x.replace(/, 2026$/, ''));
+  // Thanksgiving week: only a project due in three weeks is on Canvas.
+  const canvas = [[1, 'Final project', '2026-12-16T20:00:00Z']];
+  at('2026-11-24T05:20:00Z');
+  update(canvas);
+  assert.deepStrictEqual(titles(), ['Week of Dec 14 – Dec 20']);
+  // Then work for the two weeks before it is posted.
+  canvas.push([2, 'Reading', '2026-12-01T20:00:00Z'], [3, 'Quiz', '2026-12-08T20:00:00Z']);
+  at('2026-11-29T05:20:00Z');
+  update(canvas);
+  assert.deepStrictEqual(titles(), ['Week of Nov 30 – Dec 6', 'Week of Dec 7 – Dec 13', 'Week of Dec 14 – Dec 20']);
+});
+
+test('week tabs out of date order are put back in order at the next update; only tabs move, and Past weeks is not touched', () => {
+  const { t, docs, at, update } = clockSetup();
+  const titles = () => docs.titles('t.0').map((x) => x.replace(/, 2026$/, ''));
+  // A Doc from before the fix: new week tabs went straight above Past weeks.
+  const fixedInsert = t.ctx.weekTabInsertIndex_;
+  const fixedSort = t.ctx.sortWeekTabs_;
+  t.ctx.weekTabInsertIndex_ = (parent) => t.ctx.nextChildTabInsertIndex_(parent);
+  t.ctx.sortWeekTabs_ = () => 0;
+  const canvas = [[1, 'Lab', '2026-11-18T20:00:00Z'], [2, 'Final project', '2026-12-16T20:00:00Z']];
+  at('2026-11-17T05:20:00Z');
+  update(canvas);
+  // Thanksgiving week: last week is filed, and the project's week gets its tab first.
+  at('2026-11-24T05:20:00Z');
+  update(canvas);
+  canvas.push([3, 'Reading', '2026-12-01T20:00:00Z'], [4, 'Quiz', '2026-12-08T20:00:00Z']);
+  at('2026-11-25T05:20:00Z');
+  update(canvas);
+  assert.deepStrictEqual(titles(), ['Week of Dec 14 – Dec 20', 'Week of Nov 30 – Dec 6', 'Week of Dec 7 – Dec 13', 'Past weeks'], 'the order seen live');
+  const pastBefore = JSON.stringify(docs.find(docs.service.Documents.get().tabs[0].childTabs[3].tabProperties.tabId));
+
+  t.ctx.weekTabInsertIndex_ = fixedInsert;
+  t.ctx.sortWeekTabs_ = fixedSort;
+  const realBatch = docs.service.Documents.batchUpdate;
+  const batches = [];
+  docs.service.Documents.batchUpdate = (body) => { batches.push(JSON.parse(JSON.stringify(body.requests))); return realBatch(body); };
+  at('2026-11-26T05:20:00Z');
+  update(canvas);
+  assert.deepStrictEqual(titles(), ['Week of Nov 30 – Dec 6', 'Week of Dec 7 – Dec 13', 'Week of Dec 14 – Dec 20', 'Past weeks']);
+  const pastId = docs.service.Documents.get().tabs[0].childTabs[3].tabProperties.tabId;
+  assert.strictEqual(JSON.stringify(docs.find(pastId)), pastBefore, 'Past weeks and the weeks in it are untouched');
+  // One batch of moves, the same requests that were checked against the live Docs API (2026-12-02).
+  const moves = batches.find((b) => b.every((r) => r.updateDocumentTabProperties && r.updateDocumentTabProperties.fields === 'parentTabId,index'));
+  assert.deepStrictEqual(moves.map((r) => r.updateDocumentTabProperties.tabProperties.index), [0, 1]);
+  assert.ok(moves.every((r) => r.updateDocumentTabProperties.tabProperties.parentTabId === 't.0'));
+  // In order now: the next update moves nothing.
+  batches.length = 0;
+  update(canvas);
+  assert.ok(!batches.some((b) => b.some((r) => r.updateDocumentTabProperties && /index/.test(r.updateDocumentTabProperties.fields))));
+});
