@@ -5,9 +5,10 @@
  * and returns { docUrl, documentId }. `schedule` is the shape Canvas.gs builds: `weeks`,
  * `total_assignments`, `generated_at`, `studentFullName`, and optional `documentId`.
  *
- * Week tabs are created with Docs API `addDocumentTab` (appended under CLC Planner so
- * calendar weeks appear **earliest at the top**, latest at the bottom). Tab bodies use
- * **only** Docs API `batchUpdate` (DocumentApp cannot reliably resolve nested tabs by ID).
+ * Week tabs are created with Docs API `addDocumentTab` under CLC Planner, in date order: earliest
+ * at the top, latest at the bottom, then "Past weeks" (see weekTabInsertIndex_ and sortWeekTabs_).
+ * Tab bodies use **only** Docs API `batchUpdate` (DocumentApp cannot reliably resolve nested tabs
+ * by ID).
  *
  * Script Property DOCS_FOLDER_ID (ID or folder URL): new Docs are created in that folder, and
  * while it is set only Docs inside it can be updated.
@@ -627,6 +628,8 @@ function upsertPlannerDocument_(data) {
   if (moveWeekTabsBack_(docId, parentTabId, weekKeys.map(function (k) { return buildWeekTabTitle_(k, weeks[k].week_label); }), current)) {
     current = docsGet_(docId);
   }
+  // Week tabs out of date order (a Doc from before weekTabInsertIndex_) go back in order.
+  if (sortWeekTabs_(docId, parentTabId, current)) current = docsGet_(docId);
 
   // Read every current and upcoming week's Status and Notes before any tab is rebuilt, so they
   // follow an assignment that moved to another week.
@@ -710,12 +713,7 @@ function upsertPlannerDocument_(data) {
     if (existingWeekTabId) {
       tabId = existingWeekTabId;
     } else {
-      tabId = addWeekChildTab_(
-        docId,
-        parentTabId,
-        tabTitle,
-        nextChildTabInsertIndex_(parentJson)
-      );
+      tabId = addWeekChildTab_(docId, parentTabId, tabTitle, weekTabInsertIndex_(parentJson, weekKey));
       probe = null;
     }
 
@@ -938,7 +936,56 @@ function findChildTabIdByTitle_(parentTabJson, title) {
   return null;
 }
 
-/** Where a new week tab goes: after the other weeks, but before the "Past weeks" tab (kept last). */
+/**
+ * Where a new week tab goes in date order: above the first week tab that comes after it, or else
+ * above "Past weeks" (kept last). A later week can get its tab first (a project due in three weeks
+ * is posted before anything for next week), so "after the other weeks" isn't enough: that put the
+ * week of Dec 14 above Nov 30 and Dec 7 in a live Doc (Dec 2026).
+ */
+function weekTabInsertIndex_(parentTabJson, weekKey) {
+  var kids = (parentTabJson && parentTabJson.childTabs) || [];
+  for (var i = 0; i < kids.length; i++) {
+    var title = (kids[i].tabProperties || {}).title;
+    var key = weekKeyFromTabTitle_(title);
+    if (title === PAST_WEEKS_TITLE || (key && key > weekKey)) return i;
+  }
+  return kids.length;
+}
+
+/**
+ * Puts the week tabs under CLC Planner back in date order if they aren't (a Doc from before
+ * weekTabInsertIndex_). Each week, earliest first, moves into the next place a week tab has now,
+ * so other tabs and "Past weeks" keep their places. Only tabs move: nothing in them changes, and
+ * nothing inside Past weeks is touched. Gives back how many tabs moved.
+ */
+function sortWeekTabs_(docId, parentTabId, readDoc) {
+  var parent = findTabJsonById_(readDoc, parentTabId);
+  var order = ((parent && parent.childTabs) || []).map(function (t) {
+    return { id: t.tabProperties.tabId, key: weekKeyFromTabTitle_(t.tabProperties.title) };
+  });
+  var slots = [];
+  order.forEach(function (t, i) { if (t.key) slots.push(i); });
+  var sorted = order.filter(function (t) { return t.key; }).sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+  var moves = [];
+  sorted.forEach(function (week, k) {
+    var at = order.indexOf(week);
+    if (at === slots[k]) return;
+    // The places before slots[k] already hold earlier weeks or other tabs, so this is always a
+    // move up: the same index whether Docs counts it before or after taking the tab out.
+    order.splice(at, 1);
+    order.splice(slots[k], 0, week);
+    moves.push({
+      updateDocumentTabProperties: {
+        tabProperties: { tabId: week.id, parentTabId: parentTabId, index: slots[k] },
+        fields: 'parentTabId,index',
+      },
+    });
+  });
+  if (moves.length) docsBatchUpdate_(docId, moves);
+  return moves.length;
+}
+
+/** Where a tab goes after the other weeks, but before the "Past weeks" tab (kept last). */
 function nextChildTabInsertIndex_(parentTabJson) {
   var kids = (parentTabJson && parentTabJson.childTabs) || [];
   for (var i = 0; i < kids.length; i++) {
