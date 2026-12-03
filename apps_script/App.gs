@@ -222,17 +222,22 @@ function addStudent(token, label, teacher) {
   });
   // An existing Doc is shared with the student right away (outside the lock: Drive can be slow).
   // A new Doc is made, and shared, at the student's first update.
+  // If saving that fails, the next update finds the student already on the Doc: no second email.
   var student = added.student;
   if (student.docId) {
     shareDocWithStudent_(student, student.docId);
-    withLock_(function () {
-      var fresh = getStudent_(student.id);
-      if (!fresh) return;
-      if (student.share) fresh.share = student.share;
-      fresh.shareNote = student.shareNote;
-      saveStudent_(fresh);
-      student = fresh;
-    });
+    try {
+      withLock_(function () {
+        var fresh = getStudent_(student.id);
+        if (!fresh) return;
+        if (student.share) fresh.share = student.share;
+        fresh.shareNote = student.shareNote;
+        saveStudent_(fresh);
+        student = fresh;
+      });
+    } catch (err) {
+      console.warn('Sharing not saved on the new row: ' + err);
+    }
   }
   return { student: publicStudent_(student), message: added.message };
 }
@@ -927,11 +932,11 @@ function shareDocWithStudent_(student, docId) {
     }
     return;
   }
-  if (!sharingWithStudentsOn_()) { say(SHARE_OFF_TEXT); return; }
-  if (!email) { say(SHARE_NO_EMAIL_TEXT); return; }
-  var owns = 'Not shared: ' + email + ' owns this Doc.';
-  if (email === scriptOwnerEmail_()) { say(owns); return; }
   try {
+    if (!sharingWithStudentsOn_()) { say(SHARE_OFF_TEXT); return; }
+    if (!email) { say(SHARE_NO_EMAIL_TEXT); return; }
+    var owns = 'Not shared: ' + email + ' owns this Doc.';
+    if (email === scriptOwnerEmail_()) { say(owns); return; }
     var role = docAccessOf_(docId, email);
     if (role === 'owner') { say(owns); return; }
     DriveApp.getFileById(docId).setShareableByEditors(false);
