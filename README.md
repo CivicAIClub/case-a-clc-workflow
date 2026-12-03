@@ -34,6 +34,12 @@ CLC staff open one web page, signed in with their Pomfret Google account. They a
 - Staff's own to-dos (typed in a "+ Add a to-do" row under a day in By Day) and the Weekend plan are written back exactly, formatting included, on every update, and move into Past weeks with their week. A to-do goes away when staff delete its row or clear its Assignment cell. The CLC Planner tab counts them.
 - A Doc last written before November 2026 (Priority column, typed Status, an "Added by staff" table at the bottom) is brought to this layout by its next update: each typed Status becomes a dropdown, and each "Added by staff" row moves under its day in By Day, or into the Weekend plan for a Saturday or Sunday row. Nothing staff typed is lost.
 - **CLC teachers** (optional, the `CLC_TEACHERS` Script Property): each teacher gets a folder inside the shared folder, named with their full name. A student's CLC teacher, picked on the page, decides which folder their Doc is in. Moving it is the same Doc and link. A Doc dragged between folders in Drive changes the student's teacher at the next page load or update. The page has a **Show** filter, and a signed-in CLC teacher starts on their own students.
+- **Each student gets edit access to their own Doc** (Editor, so they can use the Status dropdown and add to-dos), as soon as AutoPlanner makes or finds it. Students added before December 2026 get it at their next update.
+  - It's shared with the student's Pomfret email from their Canvas profile (the first `@pomfret.org` address of `primary_email` and `login_id`), on the file only, never a folder. An address outside `@pomfret.org`, or AutoPlanner's owner, is never shared with.
+  - Google emails the student from the owner's account with the message "Your CLC planner, kept up to date from Canvas by AutoPlanner. Your CLC teacher can see and edit it too." "Editors can share" is turned off on the Doc first, so the student can't pass it on.
+  - Each Doc is shared once (the Doc and email are kept on the student's record). Access taken away by hand stays away; a new Doc or a new email is shared again. A student already on the Doc is left as they are.
+  - The row says "Shared with …" under the Doc link, or why it isn't. A sharing problem never stops the update; it's tried again at the next one. `SHARE_WITH_STUDENTS=off` stops sharing new Docs and never removes access already given.
+  - Students can read everything in their Doc, including staff Notes.
 - If a student's Doc is deleted or in the trash, AutoPlanner never writes to it: it makes a fresh Doc in the shared folder (or the student's teacher's folder) and says so on the student's row.
 - Each row shows when the student's Canvas token expires (Canvas reports it; Pomfret limits tokens to about 90 days), and the page warns three weeks ahead (so tokens that run out over winter break are flagged before it).
 - Updates run automatically every day at about 7 pm and just after midnight (New York time), or on demand from the page.
@@ -54,7 +60,8 @@ Time-driven triggers (7 pm, midnight) → App.gs → same path, in batches
 ```
 
 - **Web app:** executes as the owner (`USER_DEPLOYING`) and is open to **Anyone within Pomfret School** (`DOMAIN`). On top of that, every function the page can call checks the visitor's email (`Session.getActiveUser()`) against the `ALLOWED_USERS` Script Property.
-- **Storage:** the student list, tokens and run summaries live in **Script Properties**, one property per student, with writes protected by `LockService`. Tokens never leave the server: the page only ever gets the last 4 characters, and tokens are never logged or put in messages.
+- **Storage:** the student list, tokens and run summaries live in **Script Properties**, one property per student, with writes protected by `LockService`. Tokens never leave the server: the page only ever gets the last 4 characters, and tokens are never logged or put in messages. A student's record also keeps their Pomfret email and which Doc was shared with it; logs only show it masked (`a…@pomfret.org`).
+- **Sharing:** the Drive API's `permissions.create` (v3), called with `UrlFetchApp` and the script's own OAuth token, because DriveApp's `addEditor` can't send a custom message. It uses the `drive` scope already in `appsscript.json`, so the manifest didn't change. "Editors can share" is turned off with DriveApp's `setShareableByEditors(false)`.
 - **Long runs:** Apps Script stops any run at the account's time limit (6 minutes by default; `measureTimeLimit` measures the real one and saves it in `RUNTIME_LIMIT_SECONDS`; the current owner's is 30 minutes). Reading the Doc used to be most of an update (about 1.25 MB per read, 10 reads). Reads now ask only for the text, links and positions AutoPlanner uses (about a fifth of a full read), and each week reuses the previous week's final read, so an update with 4 weeks reads the Doc 5 times.
   - An automatic batch (7 pm, midnight, `continueRun`) keeps starting students for 60% of the limit (18 minutes at most), so no execution comes close to it. A batch started from the page stops starting students after 2 minutes, so the page hears back quickly. Either way, a batch never starts a student whose last update time (plus 25%) wouldn't fit in what's left; it schedules `continueRun` a minute later instead.
   - Inside an update, a week is rebuilt only if it fits before the limit; otherwise the update stops cleanly between weeks and the rest is done next time.
@@ -110,6 +117,7 @@ Only needed for a brand-new project, for example to move AutoPlanner to a CLC st
    | `CANVAS_BASE_URL` | no | Defaults to `https://pomfret.instructure.com`. |
    | `COURSE_EXCLUDE` | no | Comma-separated keywords, such as `advisory, dorm`. Classes whose name contains one are left out of the Docs entirely. Empty: every class is shown. |
    | `HEALTH_EMAILS` | no | Who gets the weekly health email (commas between). Empty: the script's owner. |
+   | `SHARE_WITH_STUDENTS` | no | `off` stops sharing new Docs with their students. Access already given stays. Empty or missing: each Doc is shared with its student. |
    | `TEST_CANVAS_TOKEN` | only for `selfTest` | Your own Canvas token. `selfTest` deletes it when it finishes; `selfTestKeepToken` keeps it. |
 
    Properties named `student.*`, `token.*`, `busy.*`, `run.*`, `trigger.*`, `written.*`, `probe.*` and `teacherFolders` are written by the app, and so are `RUNTIME_LIMIT_SECONDS` (see `measureTimeLimit`) and `PAUSED_SINCE` (see `pauseAutomaticUpdates`). Don't edit them by hand.
@@ -125,6 +133,7 @@ Only needed for a brand-new project, for example to move AutoPlanner to a CLC st
    - removes the test assignment from the schedule for one update, and checks it stays in its week, marked "Not on Canvas", with its Status and Note
    - reads your Doc both ways (slim and full), times them, and checks they give the same Status, Notes, to-dos, Weekend plan and widths
    - checks the weekly health check is set up, and says what it would email today (it sends nothing)
+   - checks sharing on your own row: your Doc is not shared with you (you own it), with no error, and the row would say "Not shared: you@pomfret.org owns this Doc." It skips unless the Pomfret email on your Canvas profile is the owner's, so it never shares with anyone
 
    Every line of the log should say `PASS` (a `SKIP` says why it skipped).
 

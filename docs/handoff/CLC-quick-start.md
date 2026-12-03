@@ -16,7 +16,7 @@ That's long, so you can also go to **civicaiclub.github.io/case-a-clc-workflow**
 
 1. Ask the student for their Canvas access token. Give them the [student token guide](student-token-guide.md) if they don't have one.
 2. Paste it into **Canvas access token** under **Add a student**. **Label** is optional, just for you (for example "Table 4"). **CLC teacher** is optional too (see [CLC teachers](#5-clc-teachers)). Click **Add student**.
-3. AutoPlanner checks the token with Canvas, then makes the student's Doc. This takes about 2 minutes. When it's done, their row's **Last update** says "Updated:" and how many assignments it found. The row also shows when their token expires.
+3. AutoPlanner checks the token with Canvas, then makes the student's Doc and shares it with the student (see [The student's own access](#the-students-own-access)). This takes about 2 minutes. When it's done, their row's **Last update** says "Updated:" and how many assignments it found. The row also shows when their token expires.
 
 After that you only ever see the token's **last 4 characters**. If a student was on the list before, AutoPlanner finds and reuses their existing Doc.
 
@@ -41,6 +41,34 @@ Every Doc is in the Google Drive folder **AutoPlanner – CLC Student Planners**
 - Work due earlier in the week stays in its week until the week ends.
 - When a week ends, its tab moves into **Past weeks** (newest first), with everything in it: Status, Notes, your own to-dos and the Weekend plan. After that, AutoPlanner never changes it again.
 - **Keep the Docs in this folder or a teacher's folder inside it.** AutoPlanner only updates Docs that are there. If one gets moved out, move it back.
+
+### The student's own access
+
+Every student gets **edit access to their own Doc**, automatically. Editor is what lets them click the Status dropdown and add their own to-dos.
+
+- **When:** as soon as AutoPlanner makes or finds their Doc. Students added before December 2026 get it at their next update.
+- **Only their own Doc.** It's shared with the student's Pomfret email from Canvas, never with the folder, so they can't see anyone else's planner.
+- **Google emails the student** from the account that owns AutoPlanner (right now Cayden's). It says the Doc was shared with them, with this message: "Your CLC planner, kept up to date from Canvas by AutoPlanner. Your CLC teacher can see and edit it too." The Doc then shows up under **Shared with me** in their Google Drive.
+- **Students can read everything in their Doc, including your Notes, comments and any tab you add.** Don't write anything in a planner that you wouldn't want the student to see. Keep private notes about a student somewhere else.
+- **They can't pass it on.** AutoPlanner turns off "Editors can change permissions and share" on each Doc it shares. That also means only AutoPlanner's owner can change who has access to that Doc: if a student should lose access, or a tutor should get it, ask the owner.
+- **AutoPlanner shares each Doc once.** If someone takes a student's access away, AutoPlanner leaves it that way. It shares again only if the student gets a new Doc (for example after theirs was deleted) or Canvas gets a new email for them.
+
+Under **Open Doc ↗**, each row says who the Doc is shared with, or why it isn't:
+
+| The row says | What it means |
+|---|---|
+| "Shared with …@pomfret.org" | The student has edit access. Nothing to do. |
+| "Not shared with the student yet: AutoPlanner shares the Doc at its next update." | A student added before December 2026, or sharing was just turned back on. Nothing to do. |
+| "Not shared with the student: Canvas has no Pomfret email for them. Share the Doc by hand." | Share it by hand (below). |
+| "Not shared with the student: automatic sharing is off. Share the Doc by hand." | Sharing is turned off (see `SHARE_WITH_STUDENTS` below). Share it by hand if the student should have it. |
+| "Not shared with the student yet: Google is limiting…" or "…Google Drive didn't accept the share…" | Nothing. AutoPlanner tries again at the next update. If it's still there after two days, contact us. |
+| "Not shared with the student: their access was removed by hand, so AutoPlanner leaves it that way." | Someone took the student off the Doc. To give it back, ask the owner to share it again. |
+| "Shared with …@pomfret.org (view only, set by hand)" | Someone made the student a Viewer, so they can't use the Status dropdown. To make them an Editor, ask the owner. |
+| "Not shared: …@pomfret.org owns this Doc." | The student is AutoPlanner's owner (only happens with a test row). |
+
+**To share a Doc by hand:** open it, click **Share** (top right), type the student's Pomfret email, check that it says **Editor**, and click **Send**. AutoPlanner didn't change that Doc's sharing settings, so any CLC staff member can do this. A student shared this way could pass the Doc on; if that matters, ask the owner to open **Share** → the gear icon and untick **Editors can change permissions and share**.
+
+**Turning it off:** AutoPlanner's owner or backup admin sets the `SHARE_WITH_STUDENTS` Script Property to `off` (see [The owner and the backup admin](#the-owner-and-the-backup-admin)). New Docs are then not shared. **Access already given stays**: turning it off never takes a Doc away from a student. Delete the property to turn sharing back on; Docs that weren't shared are shared at their next update.
 
 ## 5. CLC teachers
 
@@ -98,7 +126,7 @@ Canvas work due on a Saturday or Sunday is listed in By Day under that day.
 
 ### What gets replaced
 
-**Everything else is rewritten on each update, including the CLC Planner tab.** The CLC Planner tab counts your to-dos and Weekend plan lines, for example "· 2 added by staff". For notes about the student in general, add your own tab with **+** at the top of the **Document tabs** sidebar. AutoPlanner leaves tabs it didn't make alone.
+**Everything else is rewritten on each update, including the CLC Planner tab.** The CLC Planner tab counts your to-dos and Weekend plan lines, for example "· 2 added by staff". For notes about the student in general, add your own tab with **+** at the top of the **Document tabs** sidebar (the student can read it too). AutoPlanner leaves tabs it didn't make alone.
 
 - **Renamed a week tab?** AutoPlanner puts its name back at the next update, with everything in it.
 - **Deleted a week tab by mistake?** The next update makes it again, with its Statuses but not its Notes, your to-dos or the Weekend plan. To get those back, open **File → Version history → See version history** and pick a version from before the tab was deleted. Then copy what you need back into the Doc. **Restore this version** also works, but it undoes every change made to the whole Doc since then, so only use it right after the mistake.
@@ -118,9 +146,9 @@ AutoPlanner is meant to run all year without anyone touching the code. A few thi
 
 ### The owner and the backup admin
 
-- **The owner** (right now Cayden) owns the Apps Script project, the shared folder and the Docs. Only the owner can run AutoPlanner's functions in the editor (setupTriggers, checkSetup, selfTest, pauseAutomaticUpdates, and so on).
+- **The owner** (right now Cayden) owns the Apps Script project, the shared folder and the Docs. Only the owner can run AutoPlanner's functions in the editor (setupTriggers, checkSetup, selfTest, pauseAutomaticUpdates, and so on), and only the owner can change who has access to a Doc AutoPlanner has shared with its student.
 - **The backup admin** is a Pomfret faculty member with editor access to the Apps Script project, in case the owner can't be reached. The backup admin can:
-  - change the settings in **Project Settings** (gear icon) → **Script Properties**, such as `ALLOWED_USERS`, `CLC_TEACHERS` and `HEALTH_EMAILS`;
+  - change the settings in **Project Settings** (gear icon) → **Script Properties**, such as `ALLOWED_USERS`, `CLC_TEACHERS`, `HEALTH_EMAILS` and `SHARE_WITH_STUDENTS`;
   - pause and resume the automatic updates by hand (see "Summer, and a new school year").
 
   The backup admin can't run the owner's functions; those refuse anyone but the owner. The backup admin also gets the weekly health email, and is a natural new owner when Cayden graduates (see "Moving AutoPlanner to a new owner").
