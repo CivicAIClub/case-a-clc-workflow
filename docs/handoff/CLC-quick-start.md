@@ -48,7 +48,7 @@ Every student gets **edit access to their own Doc**, automatically. Editor is wh
 
 - **When:** as soon as AutoPlanner makes or finds their Doc. Students added before December 2026 get it at their next update.
 - **Only their own Doc.** It's shared with the student's Pomfret email from Canvas, never with the folder, so they can't see anyone else's planner.
-- **Google emails the student** from the account that owns AutoPlanner (right now Cayden's). It says the Doc was shared with them, with this message: "Your CLC planner, kept up to date from Canvas by AutoPlanner. Your CLC teacher can see and edit it too." The Doc then shows up under **Shared with me** in their Google Drive.
+- **No email is sent.** The Doc just shows up under **Shared with me** in the student's Google Drive, listed as shared by the account that owns AutoPlanner (right now Cayden's). Tell the student where it is, or send them the link: click **Open Doc ↗** on their row and copy the address.
 - **Students can read everything in their Doc, including your Notes, comments and any tab you add.** Don't write anything in a planner that you wouldn't want the student to see. Keep private notes about a student somewhere else.
 - **They can't pass it on.** AutoPlanner turns off "Editors can change permissions and share" on each Doc it shares. That also means only AutoPlanner's owner can change who has access to that Doc: if a student should lose access, or a tutor should get it, ask the owner.
 - **AutoPlanner shares each Doc once.** If someone takes a student's access away, AutoPlanner leaves it that way. It shares again only if the student gets a new Doc (for example after theirs was deleted) or Canvas gets a new email for them.

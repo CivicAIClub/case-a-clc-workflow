@@ -54,7 +54,6 @@ var APP_TOKEN_WARN_DAYS = 21;
 var APP_DOC_UNSURE_CONFIRM_MS = 4 * 3600 * 1000;
 // Each planner is shared with its student, only at a school address (see shareDocWithStudent_).
 var APP_STUDENT_EMAIL_DOMAIN = 'pomfret.org';
-var APP_SHARE_MESSAGE = 'Your CLC planner, kept up to date from Canvas by AutoPlanner. Your CLC teacher can see and edit it too.';
 
 // =====================================================================================
 // The web page
@@ -867,14 +866,15 @@ function docAccessOf_(docId, email) {
 }
 
 /**
- * Adds `email` to the Doc as Editor, on the file only, and has Google send its "shared with you"
- * email with APP_SHARE_MESSAGE. DriveApp's addEditor can't add a message, so this is the Drive API
- * (v3 permissions.create) through UrlFetchApp, like docCommentQuotes_ in Code.gs; the manifest's
- * drive scope already covers it. A refusal throws an error whose `shareText` is for the row.
+ * Adds `email` to the Doc as Editor, on the file only, without Google's "shared with you" email:
+ * the Doc just appears under Shared with me, and CLC staff tell the student. DriveApp's addEditor
+ * can't turn that email off, so this is the Drive API (v3 permissions.create) through UrlFetchApp,
+ * like docCommentQuotes_ in Code.gs; the manifest's drive scope already covers it. A refusal throws
+ * an error whose `shareText` is for the row.
  */
 function addDocEditorWithEmail_(docId, email) {
   var url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(docId) + '/permissions' +
-    '?sendNotificationEmail=true&supportsAllDrives=true&fields=id&emailMessage=' + encodeURIComponent(APP_SHARE_MESSAGE);
+    '?sendNotificationEmail=false&supportsAllDrives=true&fields=id';
   var res = UrlFetchApp.fetch(url, {
     method: 'post',
     contentType: 'application/json',

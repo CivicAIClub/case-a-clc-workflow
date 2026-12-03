@@ -12,7 +12,6 @@ const OWNER = 'owner@pomfret.org';
 const STAFF = 'staff@pomfret.org';
 const STUDENT_A = 'student.a@pomfret.org';
 const STUDENT_B = 'student.b@pomfret.org';
-const MESSAGE = 'Your CLC planner, kept up to date from Canvas by AutoPlanner. Your CLC teacher can see and edit it too.';
 
 // Canvas users behind each fake token, with the emails on their Canvas profile.
 const CANVAS = {
@@ -66,7 +65,7 @@ function setup(extraProps) {
   return { svc, sb, ctx, canvas, writes, warnings, add, update, record, rowOf };
 }
 
-test('a student with a Pomfret email gets Editor on their Doc only (not the folders), "Editors can share" off, and Google\'s email with the message', () => {
+test('a student with a Pomfret email gets Editor on their Doc only (not the folders), "Editors can share" off, and no email from Google', () => {
   const t = setup({ CLC_TEACHERS: 'Pat Example <pexample@example.org>' });
   const { student } = t.add('TOKEN-A');
   assert.strictEqual(student.shared, '', 'no Doc yet, so no line');
@@ -74,7 +73,7 @@ test('a student with a Pomfret email gets Editor on their Doc only (not the fold
   const docId = t.record(student.id).docId;
   assert.deepStrictEqual(toPlain(t.svc.shares), [{
     fileId: docId, type: 'user', role: 'writer', email: STUDENT_A, auth: 'Bearer fake-oauth-token',
-    sendNotificationEmail: 'true', emailMessage: MESSAGE,
+    sendNotificationEmail: 'false',
   }]);
   assert.deepStrictEqual(t.svc.files[docId].editors, [STUDENT_A]);
   assert.strictEqual(t.svc.files[docId].shareableByEditors, false, '"Editors can share" is off');
