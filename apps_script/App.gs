@@ -16,6 +16,7 @@
  *   CANVAS_BASE_URL     optional; default https://pomfret.instructure.com
  *   COURSE_EXCLUDE      optional; comma-separated keywords. Classes whose name contains one
  *                       (e.g. advisory, dorm) are left out of the Docs entirely.
+ *   SHARE_WITH_STUDENTS optional; "off" stops sharing new Docs with their students. On when missing.
  *   TEST_CANVAS_TOKEN   only while running selfTest
  *   student.<id>, token.<id>, run.current, run.last   written by the app; don't edit by hand
  * Tokens live only in token.<id>. They are never sent to the page, logged, or put in a message.
@@ -51,6 +52,8 @@ var APP_TOKEN_WARN_DAYS = 21;
 // Drive said "Invalid argument" about a student's Doc: it's treated as gone only if an update at least
 // this much later says the same (7 pm and midnight are 5 hours apart).
 var APP_DOC_UNSURE_CONFIRM_MS = 4 * 3600 * 1000;
+// Each planner is shared with its student, only at a school address (see shareDocWithStudent_).
+var APP_STUDENT_EMAIL_DOMAIN = 'pomfret.org';
 
 // =====================================================================================
 // The web page
@@ -176,7 +179,7 @@ function addStudent(token, label, teacher) {
     if (teacherEmail) throw new Error(friendlyError_(err));
   }
 
-  return withLock_(function () {
+  var added = withLock_(function () {
     var students = listStudents_();
     for (var i = 0; i < students.length; i++) {
       if (String(students[i].canvasUserId) === String(profile.id)) {
@@ -193,6 +196,7 @@ function addStudent(token, label, teacher) {
       label: cleanLabel_(label),
       name: profile.name,
       canvasUserId: profile.id,
+      email: schoolEmailOf_(profile.emails),
       docId: docId,
       teacher: teacherEmail,
       addedAt: new Date().toISOString(),
@@ -209,12 +213,32 @@ function addStudent(token, label, teacher) {
     saveStudent_(student);
     PropertiesService.getScriptProperties().setProperty('token.' + student.id, token);
     return {
-      student: publicStudent_(student),
+      student: student,
       message: docId
         ? 'Added ' + profile.name + '. Found their existing Doc in the shared folder; it will be reused.'
         : 'Added ' + profile.name + '.',
     };
   });
+  // An existing Doc is shared with the student right away (outside the lock: Drive can be slow).
+  // A new Doc is made, and shared, at the student's first update.
+  // If saving that fails, the next update finds the student already on the Doc: no second email.
+  var student = added.student;
+  if (student.docId) {
+    shareDocWithStudent_(student, student.docId);
+    try {
+      withLock_(function () {
+        var fresh = getStudent_(student.id);
+        if (!fresh) return;
+        if (student.share) fresh.share = student.share;
+        fresh.shareNote = student.shareNote;
+        saveStudent_(fresh);
+        student = fresh;
+      });
+    } catch (err) {
+      console.warn('Sharing not saved on the new row: ' + err);
+    }
+  }
+  return { student: publicStudent_(student), message: added.message };
 }
 
 /** Change a student's label and/or give them a new token (it must be the same Canvas user). */
@@ -234,6 +258,7 @@ function editStudent(id, label, newToken) {
     student.label = cleanLabel_(label);
     if (profile) {
       student.name = profile.name;
+      setStudentEmail_(student, profile.emails);
       PropertiesService.getScriptProperties().setProperty('token.' + id, token);
       setTokenDates_(student, token);
     }
@@ -348,7 +373,7 @@ function requireAllowedUser_() {
 /** Editor-only functions: the person running it must be the account that owns the script. */
 function requireOwner_() {
   var active = currentUserEmail_();
-  var owner = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase();
+  var owner = scriptOwnerEmail_();
   if (!active || active !== owner) {
     throw new Error('Only the script owner can run this, from the Apps Script editor.');
   }
@@ -438,6 +463,7 @@ function publicStudent_(s) {
     name: s.name || 'Student',
     tokenEnd: token ? token.slice(-4) : '',
     docUrl: s.docId ? 'https://docs.google.com/document/d/' + s.docId + '/edit' : '',
+    shared: shareLine_(s),
     last: s.last || null,
     notice: recentNotice_(s.notice),
     teacher: s.teacher && teacherByEmail_(s.teacher) ? s.teacher : '',
@@ -789,6 +815,152 @@ function findReusableDoc_(name, forStudentId) {
 }
 
 // =====================================================================================
+// Sharing each planner with its student
+// =====================================================================================
+
+/** Sharing with students is on unless the SHARE_WITH_STUDENTS Script Property says "off". */
+function sharingWithStudentsOn_() {
+  return !/^(off|false|no|0)$/i.test(getScriptProperty_('SHARE_WITH_STUDENTS'));
+}
+
+/** The account that owns AutoPlanner (and so every Doc it makes), in lowercase. */
+function scriptOwnerEmail_() {
+  return String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase();
+}
+
+/** The school address among a student's Canvas emails (primary email first), or '' if there is none. */
+function schoolEmailOf_(emails) {
+  var school = new RegExp('^[^@\\s]+@' + APP_STUDENT_EMAIL_DOMAIN.replace(/\./g, '\\.') + '$');
+  return (emails || []).map(function (e) { return String(e || '').trim().toLowerCase(); }).filter(function (e) {
+    return school.test(e);
+  })[0] || '';
+}
+
+/**
+ * Saves the student's school email from Canvas on their record (student.email). If Canvas sends no
+ * school address, the one already saved is kept, so a Canvas hiccup never reads as "no email".
+ */
+function setStudentEmail_(student, emails) {
+  var email = schoolEmailOf_(emails);
+  if (email) student.email = email;
+  else if (!student.email) student.email = '';
+}
+
+/** "a…@pomfret.org": how logs and error messages show an email (never in full). */
+function maskEmail_(email) {
+  var e = String(email || '');
+  var at = e.indexOf('@');
+  return at > 0 ? e.charAt(0) + '…' + e.slice(at) : '…';
+}
+
+/** The student's access to the Doc: 'owner', 'writer' (Editor), 'reader' (Viewer or Commenter) or '' (none). */
+function docAccessOf_(docId, email) {
+  var file = DriveApp.getFileById(docId);
+  var isThem = function (user) {
+    return !!user && String(user.getEmail() || '').trim().toLowerCase() === email;
+  };
+  if (isThem(file.getOwner())) return 'owner';
+  if (file.getEditors().some(isThem)) return 'writer';
+  if (file.getViewers().some(isThem)) return 'reader';
+  return '';
+}
+
+/**
+ * Adds `email` to the Doc as Editor, on the file only, without Google's "shared with you" email:
+ * the Doc just appears under Shared with me, and CLC staff tell the student. DriveApp's addEditor
+ * can't turn that email off, so this is the Drive API (v3 permissions.create) through UrlFetchApp,
+ * like docCommentQuotes_ in Code.gs; the manifest's drive scope already covers it. A refusal throws
+ * an error whose `shareText` is for the row.
+ */
+function addDocEditorWithEmail_(docId, email) {
+  var url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(docId) + '/permissions' +
+    '?sendNotificationEmail=false&supportsAllDrives=true&fields=id';
+  var res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify({ type: 'user', role: 'writer', emailAddress: email }),
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true,
+  });
+  var code = res.getResponseCode();
+  if (code >= 200 && code < 300) return;
+  var reason = '';
+  try {
+    var error = (JSON.parse(res.getContentText()) || {}).error || {};
+    reason = (error.errors && error.errors[0] && error.errors[0].reason) || error.status || '';
+  } catch (e) {
+    reason = '';
+  }
+  var err = new Error('Drive permissions.create answered ' + code + (reason ? ' ' + reason : ''));
+  err.shareText = code === 429 || /rate|quota/i.test(reason)
+    ? 'Google is limiting how many people can be shared with right now.'
+    : "Google Drive didn't accept the share.";
+  throw err;
+}
+
+/** What a row says once the Doc is shared with the student. */
+function sharedText_(email, role) {
+  return 'Shared with ' + email + (role === 'reader' ? ' (view only, set by hand)' : '');
+}
+
+var SHARE_OFF_TEXT = 'Not shared with the student: automatic sharing is off. Share the Doc by hand.';
+var SHARE_NO_EMAIL_TEXT = 'Not shared with the student: Canvas has no Pomfret email for them. Share the Doc by hand.';
+var SHARE_REMOVED_TEXT = 'Not shared with the student: their access was removed by hand, so AutoPlanner leaves it that way.';
+var SHARE_PENDING_TEXT = 'Not shared with the student yet: AutoPlanner shares the Doc at its next update.';
+
+/**
+ * Shares the student's Doc with the student as Editor, on the file only, and saves the line their
+ * row shows about it in student.shareNote. Never throws: a problem goes on the row and the update
+ * carries on.
+ *   - Only with the school email Canvas gave (student.email), and never with AutoPlanner's owner.
+ *   - Once per Doc and email: student.share remembers them. Access that staff take away by hand
+ *     stays away; only a new Doc (the old one was deleted) or a new email is shared again.
+ *   - "Editors can share" is turned off first, so the student can't pass their planner on.
+ *   - A student already on the Doc is left as they are (no second email).
+ *   - SHARE_WITH_STUDENTS = off: nothing new is shared, and access already given stays.
+ */
+function shareDocWithStudent_(student, docId) {
+  var email = student.email || '';
+  var say = function (text) { student.shareNote = { docId: docId, text: text }; };
+  if (email && student.share && student.share.docId === docId && student.share.email === email) {
+    // Shared before: only check that they still have it, for the row.
+    try {
+      var still = docAccessOf_(docId, email);
+      say(still ? sharedText_(email, still) : SHARE_REMOVED_TEXT);
+    } catch (err) {
+      console.warn('Sharing of the Doc not checked: ' + String((err && err.message) || err).split(email).join(maskEmail_(email)));
+    }
+    return;
+  }
+  try {
+    if (!sharingWithStudentsOn_()) { say(SHARE_OFF_TEXT); return; }
+    if (!email) { say(SHARE_NO_EMAIL_TEXT); return; }
+    var owns = 'Not shared: ' + email + ' owns this Doc.';
+    if (email === scriptOwnerEmail_()) { say(owns); return; }
+    var role = docAccessOf_(docId, email);
+    if (role === 'owner') { say(owns); return; }
+    DriveApp.getFileById(docId).setShareableByEditors(false);
+    if (!role) addDocEditorWithEmail_(docId, email);
+    student.share = { docId: docId, email: email, at: new Date().toISOString() };
+    say(sharedText_(email, role || 'writer'));
+  } catch (err) {
+    console.warn('Doc not shared with ' + maskEmail_(email) + ': ' + String((err && err.message) || err).split(email).join(maskEmail_(email)));
+    say('Not shared with the student yet: ' + ((err && err.shareText) || 'Google Drive had a problem.') +
+      ' AutoPlanner tries again at the next update. If it keeps happening, contact ' + APP_CONTACT + '.');
+  }
+}
+
+/** The line under the Doc link on a student's row: who the Doc is shared with, or why it isn't. */
+function shareLine_(s) {
+  if (!s.docId) return '';
+  var shared = !!s.share && s.share.docId === s.docId;
+  if (!shared && !sharingWithStudentsOn_()) return SHARE_OFF_TEXT;
+  // Sharing was turned back on since the last update: it happens at the next one.
+  if (s.shareNote && s.shareNote.docId === s.docId && s.shareNote.text !== SHARE_OFF_TEXT) return s.shareNote.text;
+  return SHARE_PENDING_TEXT;
+}
+
+// =====================================================================================
 // Updating one student
 // =====================================================================================
 
@@ -859,6 +1031,9 @@ function updateOneStudent_(id) {
     if (docInfo.tabs) student.docTabs = docInfo.tabs; // the weekly email warns well before Google's 100
     student.name = schedule.student_full_name || student.name;
     student.docId = docId;
+    // A new Doc, an existing student's first update with this version, or a new email: shared now.
+    setStudentEmail_(student, schedule.student_emails);
+    shareDocWithStudent_(student, docId);
     if (docInfo.replaced) student.notice = { at: new Date().toISOString(), message: docInfo.replaced };
     var count = schedule.total_assignments || 0;
     student.lastSeconds = Math.round((Date.now() - startedAt) / 1000);
@@ -1507,6 +1682,9 @@ function checkSetup() {
   Logger.log('OK   Canvas: ' + canvasBaseUrl_());
   var excluded = courseExcludeKeywords_();
   Logger.log('     COURSE_EXCLUDE: ' + (excluded.length ? excluded.join(', ') : '(none: every class is shown)'));
+  Logger.log(sharingWithStudentsOn_()
+    ? '     SHARE_WITH_STUDENTS: on. Each Doc is shared with its student (Editor, their Pomfret email from Canvas).'
+    : '     SHARE_WITH_STUDENTS: off. New Docs are not shared with their students; access already given stays.');
   var daily = dailyTriggerCount_();
   Logger.log(
     daily === APP_DAILY_HOURS.length
@@ -2301,6 +2479,28 @@ function runSelfTest_(keepToken) {
       }
       return 'your Doc went to ' + teachers[0].name + ', then ' + teachers[1].name + ', was adopted after a drag, ' +
         'then back to the shared folder; your row is ' + (startTeacher ? teacherByEmail_(startTeacher).name + "'s" : 'Unassigned') + ' again';
+    });
+    step('share', ['canvas', 'doc'], 'Sharing with the student: your own row is skipped (you own the Doc), with no error, and the row says so', function () {
+      // Never shares with anyone: it only goes ahead when the email Canvas gives is your own.
+      var owner = scriptOwnerEmail_();
+      var email = schoolEmailOf_(schedule.student_emails);
+      if (!email) {
+        return { skip: 'Canvas has no Pomfret email on your profile, so there is nothing to check. A student like that gets "' + SHARE_NO_EMAIL_TEXT + '"' };
+      }
+      if (email !== owner) return { skip: 'the Pomfret email on your Canvas profile is not this account, so selfTest shares nothing' };
+      // A copy of your row (or a stand-in if you're not on the list) as if it had never been shared.
+      // Your saved row isn't changed.
+      var row = JSON.parse(JSON.stringify(selfRow || { id: 'selftest' }));
+      row.docId = docId;
+      row.email = email;
+      delete row.share;
+      delete row.shareNote;
+      shareDocWithStudent_(row, docId);
+      if (row.share) throw new Error('AutoPlanner recorded your Doc as shared with you');
+      var line = shareLine_(row);
+      var want = sharingWithStudentsOn_() ? 'Not shared: ' + email + ' owns this Doc.' : SHARE_OFF_TEXT;
+      if (line !== want) throw new Error('your row would say "' + line + '", expected "' + want + '"');
+      return 'your row says "' + line + '"';
     });
     step('cleanup', ['type'], "Clean-up: the test assignment's Status and Note are back to what they were, and selfTest's to-dos are gone", function () {
       var n = restoreTestValues_(docId, target.url, original);

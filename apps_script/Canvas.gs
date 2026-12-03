@@ -38,6 +38,7 @@ function fetchStudentSchedule_(token, baseUrl, weeksAhead, now, excludeKeywords)
   });
   schedule.elsewhere = canvasElsewhere_(pairs, schedule);
   schedule.student_full_name = canvasDisplayName_(data.profile);
+  schedule.student_emails = canvasProfileEmails_(data.profile);
   // The Canvas ID lets the web page find the same student's Doc again next time.
   if (data.profile.id !== null && data.profile.id !== undefined) {
     schedule.canvas_user_id = data.profile.id;
@@ -73,7 +74,19 @@ function fetchCanvasProfile_(token, baseUrl) {
   var response = canvasFetchAll_(client, [canvasProfileUrl_(client)])[0];
   var profile = canvasReadJson_(response, client) || {};
   var id = (profile.id === undefined) ? null : profile.id;
-  return { id: id, name: canvasDisplayName_(profile) };
+  return { id: id, name: canvasDisplayName_(profile), emails: canvasProfileEmails_(profile) };
+}
+
+// The email addresses on a Canvas profile, in lowercase: primary_email first, then login_id if it
+// is an email (a login can also be a plain user name). App.gs picks the school one to share with.
+function canvasProfileEmails_(profile) {
+  var p = profile || {};
+  var out = [];
+  [p.primary_email, p.login_id].forEach(function (value) {
+    var email = String(value || '').trim().toLowerCase();
+    if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && out.indexOf(email) === -1) out.push(email);
+  });
+  return out;
 }
 
 // When this token expires, from Canvas itself: { expiresAt, createdAt } (ISO text; expiresAt is null

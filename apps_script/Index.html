@@ -237,6 +237,15 @@
         grid-template-areas: 'name token last doc actions' 'teacher token last doc actions';
       }
     }
+    /* Who the Doc is shared with goes right under the Doc link, across the Doc and buttons columns.
+       The second row is flexible, so a tall Last update cell grows it rather than the first row. */
+    .student-card { grid-template-rows: auto 1fr; grid-template-areas: 'name token last doc actions' 'name token last shared shared'; }
+    body.has-teachers .student-card {
+      grid-template-areas: 'name teacher token last doc actions' 'name teacher token last shared shared';
+    }
+    @media (min-width: 768px) and (max-width: 1023px) {
+      body.has-teachers .student-card { grid-template-areas: 'name token last doc actions' 'teacher token last shared shared'; }
+    }
     .cols { margin-top: 24px; padding-bottom: 8px; color: var(--ink-2); }
     .cols .c-name { grid-area: name; } .cols .c-token { grid-area: token; }
     .cols .c-last { grid-area: last; } .cols .c-doc { grid-area: doc; }
@@ -266,6 +275,8 @@
     .s-notice { display: block; margin-top: 4px; color: var(--ink); }
     .s-doc { grid-area: doc; font-size: var(--fs-ui); }
     .s-doc .none { color: var(--ink-2); }
+    /* Who the Doc is shared with ("Shared with …"), or why it isn't. */
+    .s-shared { grid-area: shared; font-size: var(--fs-ui); color: var(--ink-2); line-height: 1.45; overflow-wrap: break-word; }
     .row-actions { grid-area: actions; display: flex; gap: 16px; justify-content: flex-end; }
     .s-k { display: none; }
     .student-card > .status, .student-card > .edit-form { grid-column: 1 / -1; }
@@ -297,10 +308,11 @@
       .cols { display: none; }
       .student-card, body.has-teachers .student-card {
         grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-areas: 'name name' 'token doc' 'last last' 'actions actions';
+        grid-template-rows: none;
+        grid-template-areas: 'name name' 'token doc' 'shared shared' 'last last' 'actions actions';
       }
       body.has-teachers .student-card {
-        grid-template-areas: 'name name' 'teacher teacher' 'token doc' 'last last' 'actions actions';
+        grid-template-areas: 'name name' 'teacher teacher' 'token doc' 'shared shared' 'last last' 'actions actions';
       }
       .s-teacher { display: flex; align-items: center; gap: 0 8px; }
       .s-teacher .teacher-select { width: auto; flex: 1 1 auto; }
@@ -596,6 +608,7 @@
           '<div class="s-doc">' +
             (s.docUrl ? arrowLink(s.docUrl, 'Open Doc', s.name) : '<span class="none">No Doc yet</span>') +
           '</div>' +
+          (s.shared ? '<div class="s-shared">' + esc(s.shared) + '</div>' : '') +
           '<div class="row-actions">' +
             '<button type="button" class="quiet" data-act="update" aria-label="Update ' + esc(s.name) + '"' + (running || busy ? ' disabled' : '') + '>' +
               (busy ? 'Updating…' : 'Update') + '</button>' +

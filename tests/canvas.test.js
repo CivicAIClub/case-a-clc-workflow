@@ -181,10 +181,10 @@ test('assignment pairs keep class order and page order; unnamed class gets "Cour
 
 test('profile: name fallbacks, and canvas_user_id only when Canvas gives an id', () => {
   const cases = [
-    [{ id: 77, name: 'Jordan Lee', short_name: 'Jordan' }, { id: 77, name: 'Jordan Lee' }],
-    [{ id: 78, name: null, short_name: 'Sam' }, { id: 78, name: 'Sam' }],
-    [{ name: '   ', short_name: 'Ignored' }, { id: null, name: 'Student' }],
-    [{}, { id: null, name: 'Student' }],
+    [{ id: 77, name: 'Jordan Lee', short_name: 'Jordan' }, { id: 77, name: 'Jordan Lee', emails: [] }],
+    [{ id: 78, name: null, short_name: 'Sam' }, { id: 78, name: 'Sam', emails: [] }],
+    [{ name: '   ', short_name: 'Ignored' }, { id: null, name: 'Student', emails: [] }],
+    [{}, { id: null, name: 'Student', emails: [] }],
   ];
   for (const [profile, expected] of cases) {
     const sb = setup({ [PROFILE_URL]: ok(profile) });
@@ -198,6 +198,21 @@ test('profile: name fallbacks, and canvas_user_id only when Canvas gives an id',
   assert.equal(schedule.student_full_name, 'Jordan Lee');
   assert.ok(!('canvas_user_id' in schedule));
   assert.deepStrictEqual(schedule.weeks, {});
+});
+
+test('profile emails: primary_email first, then login_id only if it is an email, lowercase, no repeats (for sharing the Doc)', () => {
+  const cases = [
+    [{ id: 1, primary_email: ' Jordan.Lee@Example.ORG ', login_id: 'jlee' }, ['jordan.lee@example.org']],
+    [{ id: 2, login_id: 'sam@example.org' }, ['sam@example.org']],
+    [{ id: 3, primary_email: 'sam@home.example.net', login_id: 'sam@example.org' }, ['sam@home.example.net', 'sam@example.org']],
+    [{ id: 4, primary_email: 'sam@example.org', login_id: 'SAM@example.org' }, ['sam@example.org']],
+    [{ id: 5, primary_email: '', login_id: 'not an email' }, []],
+  ];
+  for (const [profile, expected] of cases) {
+    const sb = setup({ [PROFILE_URL]: ok(profile), [COURSES_URL]: ok([]) });
+    assert.deepStrictEqual(toPlain(sb.context.fetchCanvasProfile_(TOKEN, BASE)).emails, expected, JSON.stringify(profile));
+    assert.deepStrictEqual(toPlain(sb.context.fetchStudentSchedule_(TOKEN, BASE, 2, NOW)).student_emails, expected, 'the schedule has them too');
+  }
 });
 
 test('401 anywhere -> kind "auth", and the message never contains the token', () => {

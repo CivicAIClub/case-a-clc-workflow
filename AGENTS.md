@@ -24,6 +24,7 @@ AutoPlanner helps Pomfret's Supported Study Hall staff at the Center for Learnin
 - `Canvas.gs` uses `UrlFetchApp`, `fetchAll`, and Link-header paging to read Canvas and group assignments by week and day. Keep its output compatible with `Code.gs`.
 - `Code.gs` uses the Docs API for nested week tabs under "CLC Planner" and stacked "By Day", "Weekend plan" and "By Class" tables. Preserve Status and Notes across updates, keyed by each Canvas assignment URL.
 - Only update Docs inside `DOCS_FOLDER_ID`. Batch Docs API writes using `BATCH_CHUNK` and reuse the existing `documentId` instead of creating extra Docs.
+- Share each planner Doc only with its own student, as Editor on the file (never a folder), only at an `@pomfret.org` address, and once per Doc and email. Never remove access, and never share in `selfTest`.
 - Never write to a deleted or trashed student Doc. Create a fresh Doc in the shared folder or the student's teacher folder and report this on the student's row.
 - Preserve staff-added work and its formatting. Do not edit, rebuild, or delete archived Past weeks.
   - The only exception is the owner-run `reformatPastWeeks`, which rewrites old weeks in the new layout and keeps every word.
@@ -46,7 +47,7 @@ scripts/copy-to-apps-script.sh App.gs Index.html
 ```
 
 - For a new project, create a shared Drive folder with Editor access for CLC staff. Create an Apps Script project, show the manifest in Project Settings, and paste all five `apps_script/` files.
-- Set required Script Properties `ALLOWED_USERS` and `DOCS_FOLDER_ID`. Optional properties are `CLC_TEACHERS` (`Full Name <email>` entries separated by commas), `CANVAS_BASE_URL` (default `https://pomfret.instructure.com`), and `COURSE_EXCLUDE` (comma-separated keywords).
+- Set required Script Properties `ALLOWED_USERS` and `DOCS_FOLDER_ID`. Optional properties are `CLC_TEACHERS` (`Full Name <email>` entries separated by commas), `CANVAS_BASE_URL` (default `https://pomfret.instructure.com`), `COURSE_EXCLUDE` (comma-separated keywords), and `SHARE_WITH_STUDENTS` (`off` stops sharing new Docs with their students).
 - For the owner-only live test, put your own token in `TEST_CANVAS_TOKEN`. Open `App.gs`, run `setupTriggers`, approve permissions, then run `selfTest`. Do not open or edit the planner Doc while it runs. Logs should say `PASS`, or explain a `SKIP`. `selfTest` deletes the test token; `selfTestKeepToken` and `selfTestEveryday` keep it.
 - Do not edit app-managed properties by hand: `student.*`, `token.*`, `busy.*`, `run.*`, `trigger.*`, `written.*`, `probe.*`, `teacherFolders`, and `RUNTIME_LIMIT_SECONDS`.
 - clasp is blocked for the owner's under-18 school account. Paste using the copy script. For a first deployment choose Web app, Execute as Me, and Anyone within Pomfret School.
