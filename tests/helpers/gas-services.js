@@ -8,6 +8,12 @@
  *
  * Provides PropertiesService (in memory), LockService, Session, ScriptApp (triggers),
  * HtmlService, DriveApp (one shared folder plus files), and Utilities with getUuid.
+ *
+ * Sharing: each file has an owner (the script owner unless `owner` is given), `editors` and
+ * `viewers` (email lists) and `shareableByEditors`. `svc.driveFetch` answers the Drive API's
+ * permissions.create the way Google does (pass it to createSandbox as the fetch handler): it adds
+ * the person and records the request in `svc.shares`. Set `svc.shareFailure = { code, reason }`
+ * to make it refuse, and `svc.driveAppFailure = 'message'` to make DriveApp's sharing calls throw.
  */
 const { formatDate } = require('./gas-sandbox');
 
@@ -134,8 +140,16 @@ function fakeServices(options) {
   const folder = wrapFolder(folders.FOLDER123);
   // Like Drive, a file in a trashed folder (at any level) is in the trash too.
   const inTrashedFolder = (id) => { const fd = folders[id]; return !!fd && (!!(fd.state ? fd.state.trashed : fd.trashed) || inTrashedFolder(fd.parent)); };
+  const user = (email) => ({ getEmail: () => email });
+  const sharing = { shares: [], shareFailure: null, driveAppFailure: null };
+  const driveAppCall = () => { if (sharing.driveAppFailure) throw new Error(sharing.driveAppFailure); };
   function wrapFile(f) {
     return {
+      getOwner: () => { driveAppCall(); return f.owner === null ? null : user(f.owner || owner); },
+      getEditors: () => { driveAppCall(); return (f.editors || []).map(user); },
+      getViewers: () => { driveAppCall(); return (f.viewers || []).map(user); },
+      isShareableByEditors: () => f.shareableByEditors !== false,
+      setShareableByEditors: (v) => { driveAppCall(); f.shareableByEditors = !!v; },
       getId: () => f.id,
       getName: () => f.name,
       getLastUpdated: () => f.updated || new Date(0),
@@ -157,6 +171,29 @@ function fakeServices(options) {
   };
   const MimeType = { GOOGLE_DOCS: 'application/vnd.google-apps.document' };
 
+  // The Drive API's permissions.create (POST .../drive/v3/files/<id>/permissions?...), as a fetch
+  // handler. Anything else gets an empty 200.
+  function driveFetch(url, params) {
+    const m = /^https:\/\/www\.googleapis\.com\/drive\/v3\/files\/([^/?]+)\/permissions\?(.*)$/.exec(url);
+    if (!m || !params || String(params.method).toLowerCase() !== 'post') return { code: 200, body: '' };
+    const fileId = decodeURIComponent(m[1]);
+    const query = Object.fromEntries(new URLSearchParams(m[2]));
+    const body = JSON.parse(params.payload);
+    sharing.shares.push({
+      fileId, type: body.type, role: body.role, email: body.emailAddress, auth: params.headers && params.headers.Authorization,
+      sendNotificationEmail: query.sendNotificationEmail, emailMessage: query.emailMessage,
+    });
+    if (sharing.shareFailure) {
+      const { code, reason } = sharing.shareFailure;
+      return { code, body: { error: { code, message: 'Refused for ' + body.emailAddress, errors: [{ reason, message: 'Refused for ' + body.emailAddress }] } } };
+    }
+    const f = files[fileId];
+    if (!f) return { code: 404, body: { error: { code: 404, errors: [{ reason: 'notFound' }] } } };
+    f.editors = (f.editors || []).filter((e) => e !== body.emailAddress).concat([body.emailAddress]);
+    f.viewers = (f.viewers || []).filter((e) => e !== body.emailAddress);
+    return { code: 200, body: { id: 'perm-' + sharing.shares.length } };
+  }
+
   const Utilities = {
     formatDate,
     sleep: (ms) => { sleepCalls.push(ms); },
@@ -170,6 +207,10 @@ function fakeServices(options) {
     files,
     sleepCalls,
     mail,
+    driveFetch,
+    get shares() { return sharing.shares; },
+    set shareFailure(v) { sharing.shareFailure = v; },
+    set driveAppFailure(v) { sharing.driveAppFailure = v; },
     setActive: (email) => { active = email; },
     addFile: (id, name, parent, extra) => { files[id] = Object.assign({ id, name, parent }, extra || {}); },
     folderState,
