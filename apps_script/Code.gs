@@ -19,8 +19,8 @@
 
 /**
  * LAYOUT: one set of values for every table, so tables line up. Change them here only.
- *   Order:     each week tab has By Day first (the working to-do list), then Weekend plan, then
- *              By Class.
+ *   Order:     each week tab has its Comments box first, then By Day (the working to-do list), then
+ *              Weekend plan, then By Class.
  *   Width:     every table spans the full text width (page width minus margins: 468 pt on
  *              US Letter with 1" margins). The column widths below are for 468 pt and are
  *              scaled to other page sizes, always adding up to the full width.
@@ -47,6 +47,12 @@
  *              rows staff added (written back exactly as typed; an empty Class cell says "Added
  *              by staff" in italic #666666), then one blank row that says "+ Add a to-do" in
  *              italic #666666 (Monday to Friday only).
+ *   Comments (under the week heading and its count line, above By Day): a COMMENTS heading (Heading
+ *              4 with a thin #BFBFBF rule above), one help line (10 pt, #444444) and a one-cell
+ *              table, full width, #FFF8E1, text 10 pt #212121, at least 48 pt tall, with the cell
+ *              padding above. Staff type in it; it's written back exactly (see readCommentsBox_).
+ *              Empty, it says "Type comments here." in italic #666666. Each week has its own box;
+ *              a new week starts with an empty one, and it's filed into Past weeks with its week.
  *   Weekend plan (after By Day): a heading, one help line, and a Saturday and a Sunday table.
  *              Header row in the day's color (Saturday #C9DAF8, Sunday #D9EAD3), bold #212121;
  *              rows Morning, Afternoon, Evening. Staff type in them; they're written back exactly.
@@ -55,16 +61,12 @@
  *              italic #666666; with nothing due at all it says "No assignments due this week."
  *   Spacing:   each heading sits directly on its help line or table; exactly one empty paragraph
  *              after every table. Help lines are 10 pt, #444444.
- *   Home tab (CLC Planner): the student's name, then the Comments box: a COMMENTS heading (like
- *              the tab's other headings), one help line (10 pt, #444444) and a one-cell table, full
- *              width, #FFF8E1, text 10 pt #212121, at least 48 pt tall, with the cell padding above.
- *              Staff type in it; it's written back exactly (see readCommentsBox_). Empty, it says
- *              "Type comments here." in italic #666666. Then the week's summary and class table
- *              (see "The CLC Planner home tab" further down).
+ *   Home tab (CLC Planner): the student's name, the week's summary and class table (see "The CLC
+ *              Planner home tab" further down). It has no Comments box: that's on each week tab.
  *   Past weeks: a week filed before November 2026 keeps its old layout until the owner runs
  *              reformatPastWeeks (see readOldPastWeek_). It then has the same tables, colors and
  *              widths, with only By Day (the days that have rows, no blank rows, no help line) and
- *              By Class: no Weekend plan. Times stay as written ("8:00 AM").
+ *              By Class: no Weekend plan and no Comments box. Times stay as written ("8:00 AM").
  */
 var LAYOUT_BASE_WIDTH_PT = 468;
 var BY_DAY_WIDTHS = [160, 80, 116, 112];
@@ -138,11 +140,13 @@ var DAY_ROW_BG = '#B7B7B7';
 /*
  * Each week tab has:
  *   - a heading and the assignment count;
+ *   - "COMMENTS": a box staff type comments for the week in;
  *   - "By Day": one table with every assignment, grouped by day, where staff also add their own
  *     to-dos;
  *   - "Weekend plan": a Saturday and a Sunday table that only staff fill in;
  *   - "By Class": one table for each class with something due this week.
- * Status and Notes belong to staff and are kept across updates, keyed by the Canvas link.
+ * Status and Notes belong to staff and are kept across updates, keyed by the Canvas link. The
+ * Comments box, staff's own to-dos and the Weekend plan are written back exactly as typed.
  */
 var BY_DAY_TITLE = 'By Day';
 var BY_DAY_HEADERS = ['Assignment', 'Class', 'Status', 'Notes'];
@@ -293,13 +297,22 @@ function docsApiIsQuotaError_(err) {
  * left out, and so is the content of the week tabs inside "Past weeks" (the third tab level), which
  * grow all year. A read is about 5 times smaller (checked on a live Doc, 2026-10-06), and reads
  * were most of every update's time. Pass opts (e.g. { includeTabsContent: true }) for a full read.
+ *
+ * For each week's Comments box (see readCommentsBox_) the read also has everything needed to write
+ * the box back exactly: whether a paragraph is in a list and the tab's lists (bulleted or
+ * numbered), chips for a file or a person as their title or name (never the person's email), and a
+ * table pasted inside a cell, with tables inside that one (a pasted email's layout), up to
+ * COMMENTS_TABLE_LEVELS deep. These only take room where they're used, so the read barely grows.
  */
 var DOCS_READ_TEXT_RUN = 'textRun(content,textStyle(bold,italic,underline,strikethrough,link,foregroundColor,backgroundColor))';
 var DOCS_READ_DROPDOWN = 'dropdown(dropdownId,dropdownProperties(dropdownDefinitionId,selectedOptionId,displayValue))';
-var DOCS_READ_PARAGRAPH = 'paragraph(elements(startIndex,endIndex,' + DOCS_READ_TEXT_RUN + ',' + DOCS_READ_DROPDOWN + '))';
+var DOCS_READ_PARAGRAPH = 'paragraph(bullet(listId,nestingLevel),elements(startIndex,endIndex,' + DOCS_READ_TEXT_RUN + ',' + DOCS_READ_DROPDOWN +
+  ',richLink(richLinkProperties(title,uri)),person(personProperties(name))))';
+var COMMENTS_TABLE_LEVELS = 4;
+var DOCS_READ_INNER_TABLE = innerTableMask_(COMMENTS_TABLE_LEVELS);
 var DOCS_READ_TABLE = 'table(rows,columns,tableRows(startIndex,endIndex,tableCells(startIndex,endIndex,' +
-  'content(startIndex,endIndex,' + DOCS_READ_PARAGRAPH + '))))';
-var DOCS_READ_TAB = 'documentTab(documentStyle(pageSize,marginLeft,marginRight),dropdownDefinitions,' +
+  'content(startIndex,endIndex,' + DOCS_READ_PARAGRAPH + ',' + DOCS_READ_INNER_TABLE + '))))';
+var DOCS_READ_TAB = 'documentTab(documentStyle(pageSize,marginLeft,marginRight),dropdownDefinitions,lists,' +
   'body/content(startIndex,endIndex,' + DOCS_READ_PARAGRAPH + ',' + DOCS_READ_TABLE + ',sectionBreak/sectionStyle/sectionType))';
 var DOCS_GET_FIELDS = 'tabs(tabProperties,' + DOCS_READ_TAB + ',childTabs(tabProperties,' + DOCS_READ_TAB +
   ',childTabs(tabProperties)))';
@@ -311,27 +324,16 @@ var docsGetFieldsRejected_ = false; // set if Google ever refuses DOCS_GET_FIELD
 /**
  * What the home tab is rebuilt from, read just before it is rebuilt (see rebuildHomeTab_): the
  * Doc's revision (so Docs refuses the rebuild if anyone edited the Doc after this read), the CLC
- * Planner tab's content, and only the titles of the tabs under it. On top of the usual read, each
- * paragraph says whether it is in a list, and the tab's lists say which are bulleted and which are
- * numbered, so the Comments box keeps its lists. Chips that stand for a file or a person are read
- * as their title or name (never the person's email), so the box keeps them as text. A table pasted
- * inside the box, and tables inside that one (a pasted email's layout), are read HOME_TABLE_LEVELS
- * deep, so their text is kept too.
+ * Planner tab's content, and only the titles of the tabs under it. Until December 2026 the home
+ * tab had a Comments box; this read is how the rebuild makes sure what was typed there has been
+ * moved to a week's box before the old box goes (see moveHomeComments_).
  */
-var DOCS_READ_HOME_PARAGRAPH = 'paragraph(bullet(listId,nestingLevel),elements(startIndex,endIndex,' + DOCS_READ_TEXT_RUN + ',' + DOCS_READ_DROPDOWN +
-  ',richLink(richLinkProperties(title,uri)),person(personProperties(name))))';
-var HOME_TABLE_LEVELS = 4;
-var DOCS_READ_HOME_INNER_TABLE = homeInnerTableMask_(HOME_TABLE_LEVELS);
-var DOCS_READ_HOME_TABLE = 'table(rows,columns,tableRows(startIndex,endIndex,tableCells(startIndex,endIndex,' +
-  'content(startIndex,endIndex,' + DOCS_READ_HOME_PARAGRAPH + ',' + DOCS_READ_HOME_INNER_TABLE + '))))';
-var DOCS_READ_HOME_TAB = 'documentTab(documentStyle(pageSize,marginLeft,marginRight),lists,' +
-  'body/content(startIndex,endIndex,' + DOCS_READ_HOME_PARAGRAPH + ',' + DOCS_READ_HOME_TABLE + ',sectionBreak/sectionStyle/sectionType))';
-var DOCS_GET_FIELDS_HOME = 'revisionId,tabs(tabProperties,' + DOCS_READ_HOME_TAB + ',childTabs(tabProperties))';
+var DOCS_GET_FIELDS_HOME = 'revisionId,tabs(tabProperties,' + DOCS_READ_TAB + ',childTabs(tabProperties))';
 
-/** The read of a table inside the Comments box, with tables inside it `levels` deep. */
-function homeInnerTableMask_(levels) {
-  var inner = levels > 1 ? ',' + homeInnerTableMask_(levels - 1) : '';
-  return 'table(rows,columns,tableRows(tableCells(content(' + DOCS_READ_HOME_PARAGRAPH + inner + '))))';
+/** The read of a table inside a cell, with tables inside it `levels` deep. */
+function innerTableMask_(levels) {
+  var inner = levels > 1 ? ',' + innerTableMask_(levels - 1) : '';
+  return 'table(rows,columns,tableRows(tableCells(content(' + DOCS_READ_PARAGRAPH + inner + '))))';
 }
 
 /**
@@ -733,9 +735,14 @@ function upsertPlannerDocument_(data) {
     weeks[k.week] = weekWithAssignment_(weeks[k.week], k.item);
   });
 
+  // The home tab's old Comments box (December 2026): anything typed in it moves to the top of
+  // the week the home tab shows, and the home tab loses the box (see rebuildHomeTabFrom_).
+  var homeComments = readHomeComments_(beforeParent).cell;
+  var commentsWeek = homeComments ? homeCommentsWeek_(data, courses, weekKeys) : null;
+
   if (weekKeys.length === 0) {
     saveWritten_(docId, {});
-    rebuildHomeTab_(docId, parentTabId, data, courses, colorMap, new Date());
+    rebuildHomeTab_(docId, parentTabId, data, courses, colorMap, new Date(), null, null);
     return { docUrl: doc.getUrl(), documentId: docId };
   }
 
@@ -744,6 +751,7 @@ function upsertPlannerDocument_(data) {
   var weeksDone = [];
   var slowestWeekMs = 60 * 1000;
   var stoppedEarly = false;
+  var commentsMovedTo = '';
   weekKeys.forEach(function (weekKey, i) {
     if (stoppedEarly) return;
     // Stop cleanly between weeks rather than be stopped by Apps Script's time limit partway: the
@@ -774,8 +782,10 @@ function upsertPlannerDocument_(data) {
     }
 
     var after = {};
-    staffCounts[weekKey] = fillWeekTabDocsApi_(docId, parentTabId, tabTitle, tabId, weekKey, weekData, courses, colorMap, saved, beforeParent, probe, after);
+    staffCounts[weekKey] = fillWeekTabDocsApi_(docId, parentTabId, tabTitle, tabId, weekKey, weekData, courses, colorMap, saved, beforeParent, probe, after,
+      weekKey === commentsWeek ? homeComments : null);
     nextRead = after.doc;
+    if (after.commentsMoved) commentsMovedTo = tabTitle;
     sleepDocsChunkGap_();
     weeksDone.push(weekKey);
     var took = Date.now() - weekStartedAt;
@@ -811,10 +821,24 @@ function upsertPlannerDocument_(data) {
   }
 
   // The home tab last, so its "Open this week" link can point at this week's (new) tab. It reads
-  // the home tab again first (a small read), so the Comments box is written back as it is now.
-  rebuildHomeTab_(docId, parentTabId, data, courses, colorMap, new Date(), staffCounts);
+  // the home tab again first (a small read), and keeps its old Comments box unless what's in it is
+  // now in a week's box.
+  var moved = commentsWeek && weeksDone.indexOf(commentsWeek) >= 0 ? homeComments : null;
+  if (commentsMovedTo) console.log('Comments box: moved the text of the home tab\'s old Comments box to the top of the box on "' + commentsMovedTo + '".');
+  rebuildHomeTab_(docId, parentTabId, data, courses, colorMap, new Date(), staffCounts, moved);
 
-  return { docUrl: DocumentApp.openById(docId).getUrl(), documentId: docId, weeksDone: weeksDone.length, weeksTotal: weekKeys.length, tabs: tabCount };
+  return { docUrl: DocumentApp.openById(docId).getUrl(), documentId: docId, weeksDone: weeksDone.length, weeksTotal: weekKeys.length, tabs: tabCount,
+    commentsMoved: !!commentsMovedTo };
+}
+
+/**
+ * The week whose Comments box gets what was typed in the home tab's old box: the week the home tab
+ * shows (this week, or the coming week at the weekend), or the first week this update writes if
+ * that one isn't among them. Never a week that has ended.
+ */
+function homeCommentsWeek_(data, courses, weekKeys) {
+  var shown = homeSummary_(data, courses, new Date()).weekKey;
+  return weekKeys.indexOf(shown) >= 0 ? shown : weekKeys[0] || null;
 }
 
 var DOC_TAB_LIMIT = 100;
@@ -2075,50 +2099,42 @@ function clearTabBodyDocsApi_(docId, tabId) {
 //
 // Layout (same fonts, colors and table values as the week tabs; see LAYOUT at the top):
 //   Student name (Heading 1)
-//   ── COMMENTS (Heading 4 with a thin rule above), one help line (10 pt, #444444), then the
-//      Comments box: a one-cell table, full width, #FFF8E1, text 10 pt #212121, at least three
-//      lines tall. Staff type in it; it is written back exactly (see readCommentsBox_). When it's
-//      empty it says "Type comments here." in italic #666666.
 //   CLC PLANNER · SUPPORTED STUDY HALL (9 pt, #666666) / Last updated ... (10 pt, #444444)
 //   ── THIS WEEK · OCT 5 – OCT 11 (Heading 4 with a thin rule above)
 //      "N assignments this week · M due today or tomorrow." and "Open this week →" (a tab link)
 //      Class | This week | Next due table (full width: 288 | 80 | 100 pt at 468 pt)
 //   ── HOW THIS DOC WORKS (Heading 4 with a thin rule above), a numbered list of 3 lines
 //   Footer (9 pt, #666666)
+// Nothing on it belongs to staff: every week tab has its own Comments box instead. (From Dec 11 to
+// this version the home tab had one; what was typed in it moves to a week's box, see
+// moveHomeComments_.)
 var HOME_SUBTITLE = 'CLC PLANNER · SUPPORTED STUDY HALL';
 var HOME_FOOTER = 'Built by the Pomfret Civic AI Club · Questions: Cayden Auyang or Luke Ryan';
 var HOME_HOW_LINES = [
   'Each week has its own tab in the left sidebar.',
-  'Click a Status to change it. To add your own to-do, type in the "' + ADD_TODO_TEXT + '" row under any day. The Comments box, Notes, your own to-dos and the Weekend plan are yours: AutoPlanner never changes them.',
+  'Click a Status to change it. To add your own to-do, type in the "' + ADD_TODO_TEXT + '" row under any day. Each week\'s Comments box, Notes, your own to-dos and the Weekend plan are yours: AutoPlanner never changes them.',
   'It updates every day at about 7 pm and midnight. Edits anywhere else get replaced.',
 ];
 var HOME_CLASS_HEADERS = ['Class', 'This week', 'Next due'];
 var HOME_CLASS_WIDTHS = [288, 80, 100];
 var HOME_RULE_FG = '#BFBFBF'; // thin gray rules (the text color at about 25% on white)
 
-// The Comments box, at the top of the home tab. Written in capitals like the tab's other headings;
-// found by its place (see findCommentsBox_), so the heading's case doesn't matter.
-var COMMENTS_HEADING = 'COMMENTS';
-var COMMENTS_HELP_LINE = 'For comments about this student. AutoPlanner never changes this box.';
-var COMMENTS_PLACEHOLDER = 'Type comments here.';
-var COMMENTS_BG = '#FFF8E1';
-// Three lines of 10 pt text (about 13 pt each in Docs) plus the 4 pt padding above and below.
-var COMMENTS_MIN_HEIGHT_PT = 48;
 // How often the home tab is read and rebuilt again when someone edits the Doc in between.
 var HOME_TRIES = 3;
 
 /**
  * Rebuilds the home tab. Runs after the week tabs, so "Open this week" can link to its tab.
- * It reads the home tab just before (a small read), keeps what's in the Comments box, and sends
- * the rebuild as one batch that Docs refuses if anyone edited the Doc after that read: then it
- * reads again and builds again with their edits (up to HOME_TRIES times). If the Doc keeps
- * changing, the home tab is left as it was until the next update, so nothing typed is lost.
+ * It reads the home tab just before (a small read) and sends the rebuild as one batch that Docs
+ * refuses if anyone edited the Doc after that read: then it reads again and builds again (up to
+ * HOME_TRIES times). If the Doc keeps changing, the home tab is left as it was until the next
+ * update. `moved` is what this update moved from the home tab's old Comments box into a week's
+ * box (see moveHomeComments_), or null: the old box only goes once what's in it has been moved.
  */
-function rebuildHomeTab_(docId, parentTabId, data, courses, colorMap, now, staffCounts) {
+function rebuildHomeTab_(docId, parentTabId, data, courses, colorMap, now, staffCounts, moved) {
   var lastErr = null;
   for (var attempt = 0; attempt < HOME_TRIES; attempt++) {
     try {
-      return rebuildHomeTabFrom_(readHomeTab_(docId), docId, parentTabId, data, courses, colorMap, now, staffCounts);
+      return rebuildHomeTabFrom_(readHomeTab_(docId), docId, parentTabId, data, courses, colorMap, now, staffCounts, moved);
     } catch (err) {
       if (docsApiIsQuotaError_(err)) throw err;
       lastErr = err;
@@ -2137,20 +2153,24 @@ function readHomeTab_(docId) {
   return docsGet_(docId, docsGetFieldsRejected_ ? { includeTabsContent: true } : { includeTabsContent: true, fields: DOCS_GET_FIELDS_HOME });
 }
 
-function rebuildHomeTabFrom_(doc, docId, parentTabId, data, courses, colorMap, now, staffCounts) {
+function rebuildHomeTabFrom_(doc, docId, parentTabId, data, courses, colorMap, now, staffCounts, moved) {
   var tab = findTabJsonById_(doc, parentTabId);
   if (!tab || !tab.documentTab || !tab.documentTab.body) return;
+  // The old Comments box, if it still has text that isn't in a week's box (typed after the update
+  // read it, or no week was written this time): the home tab stays as it is, box and all, and the
+  // next update moves the text. Nothing typed there is lost.
+  var old = readHomeComments_(tab).cell;
+  if (old && JSON.stringify(old) !== JSON.stringify(moved || null)) {
+    console.warn('Home tab: its old Comments box has text that is not in a week\'s Comments box yet, so the home tab was left as it was. The next update moves it.');
+    return;
+  }
   var summary = homeSummary_(data, courses, now || new Date());
   summary.staffCount = (staffCounts && staffCounts[summary.weekKey]) || 0;
-  var box = readCommentsBox_(tab);
-  if (box.dropped.length) console.warn('Comments box: kept all its text, but left out ' + box.dropped.join(', ') + '.');
-  summary.comments = box.cell;
   var weekTab = findChildTabIdByTitle_(tab, buildWeekTabTitle_(summary.weekKey, summary.weekRange));
   var requests = homeClearRequests_(tab, parentTabId).concat(
     buildHomeTabRequests_(parentTabId, summary, weekTab, tabContentWidth_(tab), colorMap)
   );
-  // One batch, so the box is never deleted without being written back. Only a box with hundreds
-  // of differently styled bits goes over 500 requests; then the first part is still checked.
+  // One batch, refused as a whole if the Doc changed after the read above.
   var control = doc.revisionId ? { requiredRevisionId: doc.revisionId } : null;
   if (requests.length <= 500) {
     docsBatchUpdate_(docId, requests, control);
@@ -2239,8 +2259,7 @@ function homeSummary_(data, courses, now) {
 
 /**
  * Every request that writes the home tab, in order, starting from one empty paragraph at index 1.
- * Pure, like buildWeekTabRequests_: text first, then the class table, then the rest of the text,
- * then the Comments box under the name (summary.comments: what was in it, or null for empty).
+ * Pure, like buildWeekTabRequests_: text first, then the class table, then the rest of the text.
  */
 function buildHomeTabRequests_(tabId, summary, weekTabId, contentWidth, colorMap) {
   var reqs = [];
@@ -2326,19 +2345,47 @@ function buildHomeTabRequests_(tabId, summary, weekTabId, contentWidth, colorMap
   text(bStart[1], bEnd(3), { foregroundColor: color(DATA_FG) }, 'foregroundColor');
   para(bStart[4], bEnd(4) + 1, { spaceAbove: pt(28) }, 'spaceAbove');
   text(bStart[4], bEnd(4), { fontSize: pt(9), foregroundColor: color(MUTED_FG) }, 'fontSize,foregroundColor');
-
-  // 4. The Comments box, right under the name. It goes in last, so the requests above (checked
-  // against the live Docs API) are unchanged, and its lists, made last of all, can't move them.
-  appendCommentsBox_(reqs, tabId, lineEnd(0), summary.comments || null, contentWidth);
   return reqs;
 }
 
 // ---- The Comments box --------------------------------------------------------------------------
-// A box at the top of the home tab for comments about the student. The home tab is rebuilt from
+// A box at the top of every week tab for comments about that week. A week tab is rebuilt from
 // scratch on every update, so the box is read first and written back exactly: every paragraph and
 // line break, links, bold, italic, underline, strikethrough, text color, highlight, and bulleted or
 // numbered lists. Its text is always 10 pt. A box is { text, runs, lists }: a rich cell (see
 // readRichCell_) and, for each paragraph, its list ({ kind: 'BULLET' or 'NUMBER', level }) or null.
+// Like the Weekend plan, it's read with the rest of staff's work (readStaffWork_), so the week
+// rebuild's last look (see fillWeekTabDocsApi_) catches typing in it during the update too.
+
+// Written in capitals like the home tab's headings; the box is found by its shape (see
+// findCommentsBoxes_), so the heading's case doesn't matter.
+var COMMENTS_HEADING = 'COMMENTS';
+var COMMENTS_HELP_LINE = 'Comments for this week. AutoPlanner never changes this box.';
+var COMMENTS_PLACEHOLDER = 'Type comments here.';
+var COMMENTS_BG = '#FFF8E1';
+// Three lines of 10 pt text (about 13 pt each in Docs) plus the 4 pt padding above and below.
+var COMMENTS_MIN_HEIGHT_PT = 48;
+var COMMENTS_RULE_FG = '#BFBFBF'; // the thin gray rule above the heading, as on the home tab
+
+/**
+ * The Comments box in a week tab, found by its shape, not its place: every table in the tab with
+ * one or two columns, top to bottom. AutoPlanner's own tables there all have three or more (see
+ * tableLayout_), so any other is the box, moved anywhere in the tab, split into two columns, or a
+ * copy of it pasted. Their text all goes into the one box at the top, so nothing typed in one is
+ * lost. Empty if there's none (a week from before the box, or staff deleted it): then the box
+ * comes back empty.
+ */
+function findCommentsBoxes_(tabJson) {
+  var oldStaff = findOldStaffTable_(tabJson);
+  return tabBodyContent_(tabJson).filter(function (el) {
+    return el.table && el.table !== oldStaff && !tableLayout_(el.table);
+  }).map(function (el) { return el.table; });
+}
+
+/** The first of them (the box itself, right after an update), or null. */
+function findCommentsBox_(tabJson) {
+  return findCommentsBoxes_(tabJson)[0] || null;
+}
 
 /** True for the home tab's Class | This week | Next due table. */
 function isHomeClassTable_(table) {
@@ -2347,35 +2394,29 @@ function isHomeClassTable_(table) {
 }
 
 /**
- * The Comments box in a home tab, found by its place, not its text: every table in the tab that
- * isn't the class table, top to bottom. AutoPlanner puts no other table there, so any other is
- * something staff made: the box moved below the class table or above the name, a table inserted
- * on the help line, or the whole box copied and pasted. Their text all goes into the one box, so
- * nothing typed in a table on the home tab is lost. Empty if there's none (a Doc from before the
- * box, or staff deleted it): then the box comes back empty.
+ * What's in the home tab's old Comments box (December 2026, before each week had its own): every
+ * table on the home tab but the class table, read like a week's box. { cell, dropped } (see
+ * readCommentsBox_).
  */
-function findCommentsBoxes_(tabJson) {
-  var content = (tabJson && tabJson.documentTab && tabJson.documentTab.body && tabJson.documentTab.body.content) || [];
-  return content.filter(function (el) { return el.table && !isHomeClassTable_(el.table); }).map(function (el) { return el.table; });
-}
-
-/** The first of them (the box itself, right after an update), or null. */
-function findCommentsBox_(tabJson) {
-  return findCommentsBoxes_(tabJson)[0] || null;
+function readHomeComments_(tabJson) {
+  return readCommentsBox_(tabJson, tabBodyContent_(tabJson).filter(function (el) {
+    return el.table && !isHomeClassTable_(el.table);
+  }).map(function (el) { return el.table; }));
 }
 
 /**
- * What's in the Comments box: { cell, dropped }. cell is a box (see above), or null when the box is
- * empty: missing, only white space, or only its gray "Type comments here." Text typed next to those
- * words is kept and the words are taken out, as for "+ Add a to-do". If staff split the box into
- * more cells or pasted a table into it, every cell's text is kept, one after the other. dropped
- * names what couldn't be kept (pictures, chips), for the log.
+ * What's in a week tab's Comments box: { cell, dropped }. cell is a box (see above), or null when
+ * the box is empty: missing, only white space, or only its gray "Type comments here." Text typed
+ * next to those words is kept and the words are taken out, as for "+ Add a to-do". If staff split
+ * the box into more cells or pasted a table into it, every cell's text is kept, one after the
+ * other. dropped names what couldn't be kept (pictures, chips), for the log. `tables` are the
+ * box's tables (see findCommentsBoxes_), when they're already found.
  */
-function readCommentsBox_(tabJson) {
+function readCommentsBox_(tabJson, tables) {
   var out = { cell: null, dropped: [] };
-  var tables = findCommentsBoxes_(tabJson);
+  tables = tables || findCommentsBoxes_(tabJson);
   if (!tables.length) return out;
-  if (tables.length > 1) console.warn('Comments box: found ' + tables.length + ' tables on the home tab besides the class table, and kept the text of all of them in the box.');
+  if (tables.length > 1) console.warn('Comments box: found ' + tables.length + ' tables that are part of the box, and kept the text of all of them in it.');
   var lists = (tabJson.documentTab && tabJson.documentTab.lists) || {};
   var counts = { other: 0, tables: 0, deep: 0 };
   var paragraphs = [];
@@ -2387,7 +2428,7 @@ function readCommentsBox_(tabJson) {
     });
   });
   if (counts.other) out.dropped.push(counts.other + ' picture' + (counts.other === 1 ? '' : 's') + ' or other thing' + (counts.other === 1 ? " that isn't" : "s that aren't") + ' text');
-  if (counts.deep) out.dropped.push(counts.deep + ' table' + (counts.deep === 1 ? '' : 's') + ' nested more than ' + HOME_TABLE_LEVELS + ' deep');
+  if (counts.deep) out.dropped.push(counts.deep + ' table' + (counts.deep === 1 ? '' : 's') + ' nested more than ' + COMMENTS_TABLE_LEVELS + ' deep');
   if (counts.tables) out.dropped.push('the lines of ' + counts.tables + ' table' + (counts.tables === 1 ? '' : 's') + ' pasted into it (their text is kept as paragraphs)');
   var kept = [];
   paragraphs.forEach(function (p) {
@@ -2414,7 +2455,7 @@ function readCommentsBox_(tabJson) {
  * Adds each paragraph in `content` (a cell's content) to `out` as { text, runs, list }. A table
  * inside it gives its cells' paragraphs, in order. A chip for a file becomes its title, linked; a
  * chip for a person becomes their name. Anything else in a paragraph that isn't text (a picture, a
- * date chip) is counted in counts.other; tables in counts.tables, and tables too deep for the home
+ * date chip) is counted in counts.other; tables in counts.tables, and tables too deep for the
  * read (they come back empty) in counts.deep.
  */
 function readBoxParagraphs_(content, lists, out, counts) {
@@ -2487,21 +2528,24 @@ function mergeRuns_(cell) {
 }
 
 /**
- * The requests that put the Comments heading, its help line and the box under the student's name.
- * `at` is the index of the line break that ends the name. `box` is what to write back (see
- * readCommentsBox_), or null for an empty box.
+ * The requests that put the Comments heading, its help line and the box under a line of a tab that
+ * is already written (the week tab's count line). `at` is the index of the line break that ends
+ * that line. `box` is what to write back (see readCommentsBox_), or null for an empty box. They go
+ * in after everything below is written, so nothing else's positions depend on the box's length.
  */
 function appendCommentsBox_(reqs, tabId, at, box, contentWidth) {
   var range = function (s, e) { return { tabId: tabId, startIndex: s, endIndex: e }; };
   var pt = function (n) { return { magnitude: n, unit: 'PT' }; };
   var color = function (hex) { return optionalColorFromHex_(hex); };
-  var rule = { color: color(HOME_RULE_FG), width: pt(0.75), dashStyle: 'SOLID', padding: pt(8) };
+  var rule = { color: color(COMMENTS_RULE_FG), width: pt(0.75), dashStyle: 'SOLID', padding: pt(8) };
 
-  // The heading and help line: new paragraphs after the name (they start out in its Heading 1).
+  // The heading and help line: new paragraphs after that line. They'd start out in its look (the
+  // count line is italic), so that's cleared first.
   var headingStart = at + 1;
   var helpStart = headingStart + COMMENTS_HEADING.length + 1;
   var helpEnd = helpStart + COMMENTS_HELP_LINE.length; // the help line's line break
   reqs.push({ insertText: { text: '\n' + COMMENTS_HEADING + '\n' + COMMENTS_HELP_LINE, location: { tabId: tabId, index: at } } });
+  reqs.push(textStyleRequest_(range(headingStart, helpEnd), {}, 'bold,italic,underline,strikethrough,smallCaps,backgroundColor,foregroundColor,fontSize,link,baselineOffset'));
   reqs.push({ updateParagraphStyle: { range: range(headingStart, helpStart), paragraphStyle: { namedStyleType: 'HEADING_4', borderTop: rule, spaceAbove: pt(18) }, fields: 'namedStyleType,borderTop,spaceAbove' } });
   reqs.push({ updateParagraphStyle: { range: range(helpStart, helpEnd + 1), paragraphStyle: { namedStyleType: 'NORMAL_TEXT' }, fields: 'namedStyleType' } });
   reqs.push(textStyleRequest_(range(helpStart, helpEnd), { fontSize: pt(HELP_FONT_PT), foregroundColor: color(HELP_FG) }, 'fontSize,foregroundColor'));
@@ -2734,10 +2778,15 @@ function tabBodyHasHeavyContent_(tabJson) {
  * Writes one week tab from scratch: By Day, the Weekend plan and By Class (see weekTabBlocks_),
  * with the Status and Notes in `saved` and everything staff added to the tab themselves.
  * If `out` is given, out.doc is a read of the Doc as it is afterwards (or null), so the next week
- * doesn't have to read it again. Returns how many to-dos and weekend rows staff have in the tab.
+ * doesn't have to read it again, and out.commentsMoved says whether `fromHome` (what was in the
+ * home tab's old Comments box, see moveHomeComments_) was put at the top of this week's box.
+ * Returns how many to-dos and weekend rows staff have in the tab.
  */
-function fillWeekTabDocsApi_(docId, parentTabId, tabTitle, tabId, weekKey, weekData, courses, colorMap, saved, snapshot, readDoc, out) {
-  if (out) out.doc = null;
+function fillWeekTabDocsApi_(docId, parentTabId, tabTitle, tabId, weekKey, weekData, courses, colorMap, saved, snapshot, readDoc, out, fromHome) {
+  if (out) {
+    out.doc = null;
+    out.commentsMoved = false;
+  }
   var docProbe = readDoc || docsGet_(docId);
   var tabProbe = findTabJsonById_(docProbe, tabId);
   // Status and Notes from all current and upcoming weeks (see collectSavedData_), or this tab's own.
@@ -2747,8 +2796,11 @@ function fillWeekTabDocsApi_(docId, parentTabId, tabTitle, tabId, weekKey, weekD
   var before = snapshot ? findTabJsonById_({ tabs: [snapshot] }, tabId) : null;
   if (before && tabProbe) applyChanges_(savedData, changedSince_(before, tabProbe));
   var width = tabContentWidth_(tabProbe);
-  // Staff's own to-dos and Weekend plan, read from the tab now so they're written back exactly.
+  // Staff's own to-dos, Weekend plan and Comments box, read from the tab now so they're written
+  // back exactly.
   var staff = readStaffWork_(tabProbe);
+  var moving = moveHomeComments_(staff, fromHome);
+  logCommentsDropped_(tabProbe, tabTitle);
 
   var parentJson = findTabJsonById_(docProbe, parentTabId);
   var oldTabId = null;
@@ -2775,7 +2827,11 @@ function fillWeekTabDocsApi_(docId, parentTabId, tabTitle, tabId, weekKey, weekD
     // again with their edits (once; the window is only a few seconds).
     var lastRead = docsGet_(docId);
     var oldNow = findTabJsonById_(lastRead, oldTabId);
-    var staffNow = oldNow ? readStaffWork_(oldNow) : staff;
+    var staffNow = staff;
+    if (oldNow) {
+      staffNow = readStaffWork_(oldNow);
+      moving = moveHomeComments_(staffNow, fromHome);
+    }
     var staffChanged = JSON.stringify(staffNow) !== JSON.stringify(staff);
     if (staffChanged) staff = staffNow;
     if (oldNow && (applyChanges_(savedData, changedSince_(tabProbe, oldNow)) || staffChanged)) {
@@ -2793,7 +2849,33 @@ function fillWeekTabDocsApi_(docId, parentTabId, tabTitle, tabId, weekKey, weekD
     ]);
     if (out && lastRead) out.doc = swapInRead_(lastRead, parentTabId, oldTabId, tabId, tabTitle);
   }
+  if (out) out.commentsMoved = moving;
   return countStaffWork_(staff);
+}
+
+/**
+ * Puts `fromHome` (what was in the home tab's old Comments box) at the top of the week's box in
+ * `work` (see readStaffWork_), above anything already there, once: a box that already starts with
+ * it (an update that stopped after writing the week, before the home tab) is left as it is.
+ * Returns true if it was added.
+ */
+function moveHomeComments_(work, fromHome) {
+  if (!fromHome) return false;
+  var mine = work.comments;
+  if (mine && (mine.text === fromHome.text || mine.text.indexOf(fromHome.text + '\n') === 0)) return false;
+  if (!mine) {
+    work.comments = { text: fromHome.text, runs: fromHome.runs.slice(), lists: fromHome.lists.slice() };
+    return true;
+  }
+  var joined = richJoin_(richJoin_(fromHome, richText_('\n')), mine);
+  work.comments = { text: joined.text, runs: joined.runs, lists: fromHome.lists.concat(mine.lists) };
+  return true;
+}
+
+/** Logs what a week's Comments box couldn't keep (pictures, chips), if anything. */
+function logCommentsDropped_(tabJson, tabTitle) {
+  var dropped = tabJson ? readCommentsBox_(tabJson).dropped : [];
+  if (dropped.length) console.warn('Comments box on "' + tabTitle + '": kept all its text, but left out ' + dropped.join(', ') + '.');
 }
 
 /**
@@ -2852,7 +2934,14 @@ function cellText_(value) {
  * the tab before; it's written back exactly.
  */
 function buildWeekTabRequests_(tabId, weekKey, weekData, courses, colorMap, saved, contentWidth, staff) {
-  return weekTabRequestsFromBlocks_(tabId, weekTabBlocks_(weekKey, weekData, courses, colorMap, saved, contentWidth, staff));
+  var blocks = weekTabBlocks_(weekKey, weekData, courses, colorMap, saved, contentWidth, staff);
+  var reqs = weekTabRequestsFromBlocks_(tabId, blocks);
+  // The Comments box goes in last, under the count line (the tab's first two lines are the heading
+  // and the count, typed at index 1), so the requests above stay the same whatever is in the box,
+  // and its lists, made last of all, can't move them.
+  var countLineEnd = 1 + blocks[0].line.length + 1 + blocks[1].line.length;
+  appendCommentsBox_(reqs, tabId, countLineEnd, (staff && staff.comments) || null, contentWidth);
+  return reqs;
 }
 
 /**
@@ -3119,11 +3208,12 @@ function mutedStyle_() {
  *            Day, in their order. A row is { cells: [assignment, class, notes], status }.
  *   weekend: { Saturday: [[label, assignment, notes], ...], Sunday: [...] } the rows under the header
  *            row of each Weekend plan table. null = the tab has no such table.
+ *   comments: what's in the week's Comments box (see readCommentsBox_), or null if it's empty.
  * Week tabs from before November 2026 had an "Added by staff" table instead; its rows are moved in
  * here (see moveOldStaffRows_).
  */
 function readStaffWork_(tabJson) {
-  var work = { days: {}, weekend: {} };
+  var work = { days: {}, weekend: {}, comments: null };
   SCHEDULE_WEEKDAY_NAMES.forEach(function (d) { work.days[d] = []; });
   WEEKEND_TABLES.forEach(function (w) { work.weekend[w.day] = null; });
   var tables = weekTabTables_(tabJson);
@@ -3147,6 +3237,7 @@ function readStaffWork_(tabJson) {
     }
   });
   moveOldStaffRows_(tabJson, work);
+  if (tabJson) work.comments = readCommentsBox_(tabJson).cell;
   return work;
 }
 
