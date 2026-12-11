@@ -127,7 +127,7 @@ test('a picture, chips and a table pasted into the box: the update runs, the tex
   assert.strictEqual(r.afterSecond.text, 'Notes from the meeting  (photo above)\nPlan: Study plan and ask Sam Teacher\nMonday\nTutor at 3\nTuesday\nsee schedule\nafter the table');
   const looks = r.afterSecond.box.map((p) => p.map(([t, k]) => t + ' ' + Object.keys(JSON.parse(k)).sort().join('+')));
   assert.deepStrictEqual(looks[1], ['Plan:  foregroundColor', 'Study plan foregroundColor+link+underline', ' and ask Sam Teacher foregroundColor'], 'a chip linking to a file comes back as a link');
-  assert.deepStrictEqual(looks[2], ['Monday foregroundColor+bold']);
+  assert.deepStrictEqual(looks[2], ['Monday bold+foregroundColor']);
   assert.deepStrictEqual(looks[5], ['see  foregroundColor', 'schedule foregroundColor+link+underline']);
   assert.ok(r.logs.some((l) => /Comments box: kept all its text, but left out 1 picture or other thing that isn't text/.test(l)), r.logs.join('\n'));
   assert.ok(!JSON.stringify(r.fake.service.Documents.get('DOC1', { includeTabsContent: true })).includes('sam.teacher@example.org'), 'the chip\'s email isn\'t written into the Doc as text');

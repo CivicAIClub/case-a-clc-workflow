@@ -335,7 +335,7 @@ test('reading the box: a picture or a chip is left out (and logged), a pasted ta
   ] } } };
   const out = toPlain(t.ctx.readCommentsBox_(tab));
   assert.strictEqual(out.cell.text, 'Before the picture \ncell one\ncell two\nafter');
-  assert.deepStrictEqual(out.dropped, ["1 picture or other thing that aren't text", 'the lines of 1 table pasted into it (their text is kept as paragraphs)']);
+  assert.deepStrictEqual(out.dropped, ["1 picture or other thing that isn't text", 'the lines of 1 table pasted into it (their text is kept as paragraphs)']);
 });
 
 // ---- Task 4: selfTest's own typing and clean-up ----

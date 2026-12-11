@@ -313,16 +313,26 @@ var docsGetFieldsRejected_ = false; // set if Google ever refuses DOCS_GET_FIELD
  * Doc's revision (so Docs refuses the rebuild if anyone edited the Doc after this read), the CLC
  * Planner tab's content, and only the titles of the tabs under it. On top of the usual read, each
  * paragraph says whether it is in a list, and the tab's lists say which are bulleted and which are
- * numbered, so the Comments box keeps its lists. A table pasted inside the box is read one level
- * deep, so its text is kept too.
+ * numbered, so the Comments box keeps its lists. Chips that stand for a file or a person are read
+ * as their title or name (never the person's email), so the box keeps them as text. A table pasted
+ * inside the box, and tables inside that one (a pasted email's layout), are read HOME_TABLE_LEVELS
+ * deep, so their text is kept too.
  */
-var DOCS_READ_HOME_PARAGRAPH = 'paragraph(bullet(listId,nestingLevel),elements(startIndex,endIndex,' + DOCS_READ_TEXT_RUN + ',' + DOCS_READ_DROPDOWN + '))';
-var DOCS_READ_HOME_INNER_TABLE = 'table(rows,columns,tableRows(tableCells(content(' + DOCS_READ_HOME_PARAGRAPH + '))))';
+var DOCS_READ_HOME_PARAGRAPH = 'paragraph(bullet(listId,nestingLevel),elements(startIndex,endIndex,' + DOCS_READ_TEXT_RUN + ',' + DOCS_READ_DROPDOWN +
+  ',richLink(richLinkProperties(title,uri)),person(personProperties(name))))';
+var HOME_TABLE_LEVELS = 4;
+var DOCS_READ_HOME_INNER_TABLE = homeInnerTableMask_(HOME_TABLE_LEVELS);
 var DOCS_READ_HOME_TABLE = 'table(rows,columns,tableRows(startIndex,endIndex,tableCells(startIndex,endIndex,' +
   'content(startIndex,endIndex,' + DOCS_READ_HOME_PARAGRAPH + ',' + DOCS_READ_HOME_INNER_TABLE + '))))';
 var DOCS_READ_HOME_TAB = 'documentTab(documentStyle(pageSize,marginLeft,marginRight),lists,' +
   'body/content(startIndex,endIndex,' + DOCS_READ_HOME_PARAGRAPH + ',' + DOCS_READ_HOME_TABLE + ',sectionBreak/sectionStyle/sectionType))';
 var DOCS_GET_FIELDS_HOME = 'revisionId,tabs(tabProperties,' + DOCS_READ_HOME_TAB + ',childTabs(tabProperties))';
+
+/** The read of a table inside the Comments box, with tables inside it `levels` deep. */
+function homeInnerTableMask_(levels) {
+  var inner = levels > 1 ? ',' + homeInnerTableMask_(levels - 1) : '';
+  return 'table(rows,columns,tableRows(tableCells(content(' + DOCS_READ_HOME_PARAGRAPH + inner + '))))';
+}
 
 /**
  * What reformatPastWeeks reads (see readOldPastWeek_ and readNewPastWeek_): the content of the week
@@ -2337,23 +2347,21 @@ function isHomeClassTable_(table) {
 }
 
 /**
- * The Comments box in a home tab, found by its place, not its text: the first table under the
- * Comments heading that isn't the class table. If staff moved the box somewhere else or deleted
- * the heading, it's the first table in the tab that isn't the class table. null if there's none
- * (a Doc from before the box, or staff deleted it): then the box comes back empty.
+ * The Comments box in a home tab, found by its place, not its text: every table in the tab that
+ * isn't the class table, top to bottom. AutoPlanner puts no other table there, so any other is
+ * something staff made: the box moved below the class table or above the name, a table inserted
+ * on the help line, or the whole box copied and pasted. Their text all goes into the one box, so
+ * nothing typed in a table on the home tab is lost. Empty if there's none (a Doc from before the
+ * box, or staff deleted it): then the box comes back empty.
  */
-function findCommentsBox_(tabJson) {
+function findCommentsBoxes_(tabJson) {
   var content = (tabJson && tabJson.documentTab && tabJson.documentTab.body && tabJson.documentTab.body.content) || [];
-  var tables = [];
-  var afterHeading = null;
-  var headingSeen = false;
-  content.forEach(function (el) {
-    if (el.paragraph && paragraphPlainText_(el.paragraph).trim().toLowerCase() === COMMENTS_HEADING.toLowerCase()) headingSeen = true;
-    if (!el.table || isHomeClassTable_(el.table)) return;
-    tables.push(el.table);
-    if (headingSeen && !afterHeading) afterHeading = el.table;
-  });
-  return afterHeading || tables[0] || null;
+  return content.filter(function (el) { return el.table && !isHomeClassTable_(el.table); }).map(function (el) { return el.table; });
+}
+
+/** The first of them (the box itself, right after an update), or null. */
+function findCommentsBox_(tabJson) {
+  return findCommentsBoxes_(tabJson)[0] || null;
 }
 
 /**
@@ -2365,17 +2373,21 @@ function findCommentsBox_(tabJson) {
  */
 function readCommentsBox_(tabJson) {
   var out = { cell: null, dropped: [] };
-  var table = findCommentsBox_(tabJson);
-  if (!table) return out;
+  var tables = findCommentsBoxes_(tabJson);
+  if (!tables.length) return out;
+  if (tables.length > 1) console.warn('Comments box: found ' + tables.length + ' tables on the home tab besides the class table, and kept the text of all of them in the box.');
   var lists = (tabJson.documentTab && tabJson.documentTab.lists) || {};
-  var counts = { other: 0, tables: 0 };
+  var counts = { other: 0, tables: 0, deep: 0 };
   var paragraphs = [];
-  (table.tableRows || []).forEach(function (row) {
-    (row.tableCells || []).forEach(function (cell) {
-      readBoxParagraphs_((cell && cell.content) || [], lists, paragraphs, counts);
+  tables.forEach(function (table) {
+    (table.tableRows || []).forEach(function (row) {
+      (row.tableCells || []).forEach(function (cell) {
+        readBoxParagraphs_((cell && cell.content) || [], lists, paragraphs, counts);
+      });
     });
   });
-  if (counts.other) out.dropped.push(counts.other + ' picture' + (counts.other === 1 ? '' : 's') + ' or other thing' + (counts.other === 1 ? '' : 's') + " that aren't text");
+  if (counts.other) out.dropped.push(counts.other + ' picture' + (counts.other === 1 ? '' : 's') + ' or other thing' + (counts.other === 1 ? " that isn't" : "s that aren't") + ' text');
+  if (counts.deep) out.dropped.push(counts.deep + ' table' + (counts.deep === 1 ? '' : 's') + ' nested more than ' + HOME_TABLE_LEVELS + ' deep');
   if (counts.tables) out.dropped.push('the lines of ' + counts.tables + ' table' + (counts.tables === 1 ? '' : 's') + ' pasted into it (their text is kept as paragraphs)');
   var kept = [];
   paragraphs.forEach(function (p) {
@@ -2400,8 +2412,10 @@ function readCommentsBox_(tabJson) {
 
 /**
  * Adds each paragraph in `content` (a cell's content) to `out` as { text, runs, list }. A table
- * inside it gives its cells' paragraphs, in order. Anything in a paragraph that isn't text (a
- * picture, a chip) is counted in counts.other; tables in counts.tables.
+ * inside it gives its cells' paragraphs, in order. A chip for a file becomes its title, linked; a
+ * chip for a person becomes their name. Anything else in a paragraph that isn't text (a picture, a
+ * date chip) is counted in counts.other; tables in counts.tables, and tables too deep for the home
+ * read (they come back empty) in counts.deep.
  */
 function readBoxParagraphs_(content, lists, out, counts) {
   content.forEach(function (se) {
@@ -2412,13 +2426,38 @@ function readBoxParagraphs_(content, lists, out, counts) {
       });
       return;
     }
-    if (!se.paragraph) return;
-    var p = readRichCell_({ content: [se] });
-    (se.paragraph.elements || []).forEach(function (pe) { if (!pe.textRun) counts.other++; });
+    if (!se.paragraph) {
+      counts.deep++;
+      return;
+    }
+    var elements = (se.paragraph.elements || []).map(function (pe) {
+      if (pe.textRun) return pe;
+      var chip = chipAsText_(pe);
+      if (!chip) counts.other++;
+      return chip;
+    }).filter(function (pe) { return !!pe; });
+    var p = readRichCell_({ content: [{ paragraph: { elements: elements } }] });
     var bullet = se.paragraph.bullet;
     p.list = bullet ? { kind: listKind_(lists, bullet), level: bullet.nestingLevel || 0 } : null;
     out.push(p);
   });
+}
+
+/**
+ * A chip as the text it shows: a file's title (or address), linked and in Google's link look, or a
+ * person's name. null for any other chip or picture.
+ */
+function chipAsText_(pe) {
+  var oneLine = function (t) { return String(t || '').replace(/[\r\n\u000b]+/g, ' '); };
+  var link = pe.richLink && pe.richLink.richLinkProperties;
+  if (link && (link.title || link.uri)) {
+    var style = { underline: true, foregroundColor: optionalColorFromHex_(GOOGLE_LINK_FG) };
+    if (link.uri) style.link = { url: link.uri };
+    return { textRun: { content: oneLine(link.title || link.uri), textStyle: style } };
+  }
+  var person = pe.person && pe.person.personProperties;
+  if (person && person.name) return { textRun: { content: oneLine(person.name), textStyle: {} } };
+  return null;
 }
 
 /**
