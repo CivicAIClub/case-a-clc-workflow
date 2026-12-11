@@ -95,15 +95,21 @@ function fakeDocs(tabs, options) {
     }
     return {};
   };
+  // The Doc's revision: changes whenever its content does, however it was changed (a batch, or a
+  // test editing the tabs the way staff would). Positions aren't content.
+  st.revision = () => 'rev.' + hashText(JSON.stringify(st.tabs, (k, v) => (k === 'startIndex' || k === 'endIndex' ? undefined : v)));
   st.service = { Documents: {
     // A read with a fields mask returns only those fields, as Google's does.
     get: (id, opts) => {
-      const json = JSON.parse(JSON.stringify({ tabs: st.tabs }));
+      const json = JSON.parse(JSON.stringify({ revisionId: st.revision(), tabs: st.tabs }));
       const number = (ts) => ts.forEach((t) => { numberTab(t); number(t.childTabs || []); });
       number(json.tabs);
       return opts && opts.fields ? applyFieldMask(json, String(opts.fields)) : json;
     },
     batchUpdate: (body) => {
+      // writeControl.requiredRevisionId: the whole batch is refused if the Doc changed since then.
+      const wanted = body.writeControl && body.writeControl.requiredRevisionId;
+      if (wanted && wanted !== st.revision()) throw new Error('Invalid requests: the required revision ID ' + wanted + ' is not the latest revision of the document.');
       const backup = JSON.stringify(st.tabs);
       try {
         const replies = body.requests.map(apply);
@@ -118,6 +124,13 @@ function fakeDocs(tabs, options) {
   st.titleAnywhere = (re) => all().filter((t) => re.test(t.tabProperties.title)).map((t) => t.tabProperties.title);
   st.find = find;
   return st;
+}
+
+// A short fingerprint of a text (for revision IDs).
+function hashText(text) {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+  return h.toString(36) + '.' + text.length;
 }
 
 // The three Status choices, written out here on purpose (not read from Code.gs), so a renamed or
@@ -312,7 +325,8 @@ function applyEdit(find, r) {
     updateTextStyle: (x) => x.range, insertTableRow: (x) => x.tableCellLocation.tableStartLocation,
     deleteTableRow: (x) => x.tableCellLocation.tableStartLocation, insertDropdown: (x) => x.location,
     updateParagraphStyle: (x) => x.range, updateTableCellStyle: tableStart, mergeTableCells: tableStart,
-    updateTableColumnProperties: tableStart, updateTableRowStyle: tableStart }[kind];
+    updateTableColumnProperties: tableStart, updateTableRowStyle: tableStart,
+    createParagraphBullets: (x) => x.range, deleteParagraphBullets: (x) => x.range }[kind];
   if (!place) return null;
   const tab = find(place(q).tabId);
   if (!tab) throw new Error('No tab ' + place(q).tabId);
@@ -356,6 +370,33 @@ function applyEdit(find, r) {
       els.splice(k, 0, chip);
     }
     return { insertDropdown: { dropdownId: chip.dropdown.dropdownId } };
+  }
+
+  if (kind === 'deleteParagraphBullets') {
+    paragraphsOver(q.range).forEach((p) => { delete p.el.paragraph.bullet; });
+    return {};
+  }
+
+  if (kind === 'createParagraphBullets') {
+    // Each request makes a new list. A paragraph's leading tabs give its nesting level and are
+    // taken out (as Google does), from the last paragraph up so the positions stay right.
+    const lists = (tab.documentTab.lists = tab.documentTab.lists || {});
+    const listId = 'kix.list' + (Object.keys(lists).length + 1);
+    const numbered = /^NUMBERED/.test(q.bulletPreset);
+    lists[listId] = { listProperties: { nestingLevels: Array.from({ length: 9 }, (_, i) => (numbered
+      ? { glyphType: ['DECIMAL', 'ALPHA', 'ROMAN'][i % 3], glyphFormat: '%' + i + '.', startNumber: 1 }
+      : { glyphType: 'GLYPH_TYPE_UNSPECIFIED', glyphSymbol: ['●', '○', '■'][i % 3] })) } };
+    paragraphsOver(q.range).reverse().forEach((p) => {
+      let level = 0;
+      const els = p.el.paragraph.elements;
+      while (els.length && els[0].textRun && els[0].textRun.content.charAt(0) === '\t') {
+        els[0].textRun.content = els[0].textRun.content.slice(1);
+        level++;
+        if (!els[0].textRun.content) els.shift();
+      }
+      p.el.paragraph.bullet = { listId, nestingLevel: level };
+    });
+    return {};
   }
 
   if (kind === 'updateParagraphStyle') {
@@ -436,6 +477,22 @@ function applyEdit(find, r) {
   if (kind === 'deleteContentRange') {
     const { startIndex, endIndex } = q.range;
     if (!(endIndex > startIndex)) throw new Error('Invalid requests[0].' + kind + ': The range should not be empty.');
+    // Across the body (clearing a tab): from the start of one element to a place in the last one.
+    const first = body.content.findIndex((x) => x.startIndex === startIndex && (x.paragraph || x.table));
+    const lastEnd = body.content.length ? body.content[body.content.length - 1].endIndex : 0;
+    if (first >= 0 && endIndex > body.content[first].endIndex) {
+      if (endIndex >= lastEnd) throw new Error('Invalid requests[0].deleteContentRange: The range cannot include the newline character at the end of the segment.');
+      const keep = body.content.findIndex((x) => x.endIndex > endIndex);
+      if (!body.content[keep].paragraph) throw new Error('the fake Docs API only clears up to a place inside a paragraph');
+      const tail = body.content[keep];
+      const cut = endIndex - tail.startIndex;
+      body.content.splice(first, keep - first);
+      if (cut > 0) {
+        numberTab(tab);
+        return applyEdit(find, { deleteContentRange: { range: { tabId: q.range.tabId, startIndex: tail.startIndex, endIndex: tail.startIndex + cut } } });
+      }
+      return {};
+    }
     const p = paragraphAt(startIndex);
     if (endIndex > p.el.endIndex) throw new Error('the fake Docs API only edits inside one paragraph');
     const deleting = kind === 'deleteContentRange';

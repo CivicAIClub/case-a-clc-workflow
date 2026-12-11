@@ -363,19 +363,31 @@ test('home tab: the summary counts this week, today-or-tomorrow, and next due pe
   assert.deepStrictEqual(twin.rows.map((r) => [r.name, r.next]), [['Art-Lee-A', '—'], ['Art-Kim-B', '—']]);
 });
 
-test('home tab: the exact requests that were checked against the live Docs API (2026-11-10)', () => {
+test('home tab: the exact requests that were checked against the live Docs API (2026-11-10), then the Comments box', () => {
   // These 60 requests clear an old home tab and build this one. The building requests were sent
   // to a real Google Doc on 2026-11-10 (after the Priority legend was taken out) and made the
   // tab correctly, including the "Open this week" tab link. If you change the home tab, check it
-  // in a real Doc again, then regenerate this file.
+  // in a real Doc again, then regenerate this file. The Comments box (December 2026) is added by
+  // requests that come after these, so with the HOW THIS DOC WORKS line from then, they are the same.
   const t = setup();
   const data = homeData();
   const courses = t.ctx.plannerCourseList_(data);
   const summary = t.ctx.homeSummary_(data, courses, MONDAY_8AM);
   const tab = { documentTab: { body: { content: [{ endIndex: 1 }, { endIndex: 68 }] } } };
-  const reqs = toPlain(t.ctx.homeClearRequests_(tab, 't.0').concat(
+  const build = () => toPlain(t.ctx.homeClearRequests_(tab, 't.0').concat(
     t.ctx.buildHomeTabRequests_('t.0', summary, 't.v3p30v8op28s', 468, t.ctx.buildCourseColorMap_(courses))));
-  assert.strictEqual(JSON.stringify(round3(reqs)), JSON.stringify(require('./fixtures/home-tab-requests.json')));
+  const now = t.ctx.HOME_HOW_LINES;
+  t.ctx.HOME_HOW_LINES = [now[0], 'Click a Status to change it. To add your own to-do, type in the "+ Add a to-do" row under any day. Notes, your own to-dos and the Weekend plan are yours: AutoPlanner never changes them.', now[2]];
+  const live = require('./fixtures/home-tab-requests.json');
+  const reqs = build();
+  assert.strictEqual(JSON.stringify(round3(reqs.slice(0, live.length))), JSON.stringify(live));
+  const box = reqs.slice(live.length);
+  assert.deepStrictEqual(box.map((r) => Object.keys(r)[0]), ['insertText', 'updateParagraphStyle', 'updateParagraphStyle', 'updateTextStyle',
+    'insertTable', 'updateParagraphStyle', 'insertText', 'updateTableCellStyle', 'updateTableColumnProperties', 'updateTableRowStyle',
+    'updateTextStyle', 'updateTextStyle'], 'the box adds 12 requests: heading, help line, the one-cell table and its gray placeholder');
+  assert.strictEqual(box[0].insertText.location.index, 14, 'right after "Avery Example", the name');
+  t.ctx.HOME_HOW_LINES = now;
+  assert.ok(JSON.stringify(build()).includes('The Comments box, Notes, your own to-dos and the Weekend plan are yours: AutoPlanner never changes them.'));
 });
 
 test('home tab: with no current-week tab there is no link, and with no classes there is no table', () => {
@@ -386,7 +398,7 @@ test('home tab: with no current-week tab there is no link, and with no classes t
   assert.match(texts, /Nothing is due this week\. 0 due today or tomorrow\./);
   assert.match(texts, /No current classes found in Canvas\./);
   assert.ok(!/Open this week/.test(texts));
-  assert.strictEqual(reqs.filter((r) => r.insertTable).length, 0);
+  assert.deepStrictEqual(reqs.filter((r) => r.insertTable).map((r) => r.insertTable.columns), [1], 'only the Comments box');
   assert.ok(!JSON.stringify(reqs).includes('"tabId":null'));
 });
 
@@ -657,15 +669,17 @@ test('a slim read of a live Doc in this layout gives the same answers as a full 
   assert.deepStrictEqual(toPlain(t.ctx.readStaffWork_({ documentTab: { body: { content: again } } })), staff);
 });
 
-test('an update reads the Doc N+1 times for N weeks (each week reuses the last one\'s final read), and the home tab reuses the last', () => {
+test('an update reads the Doc N+1 times for N weeks (each week reuses the last one\'s final read), and the home tab once on its own', () => {
   const { t, docs } = rebuildSetup([]);
   withRendering(t, docs);
   t.ctx.upsertPlannerDocument_(scheduleAB(false)); // makes both week tabs
   let reads = 0;
+  const masks = [];
   const realGet = docs.service.Documents.get;
-  t.ctx.Docs = { Documents: { get: (id, opts) => { reads++; return realGet(id, opts); }, batchUpdate: docs.service.Documents.batchUpdate } };
+  t.ctx.Docs = { Documents: { get: (id, opts) => { reads++; masks.push(opts && opts.fields); return realGet(id, opts); }, batchUpdate: docs.service.Documents.batchUpdate } };
   t.ctx.upsertPlannerDocument_(scheduleAB(false));
-  assert.strictEqual(reads, 3, 'one at the start, then each week\'s last look (was 5: a fresh read per week and for the home tab)');
+  assert.strictEqual(reads, 4, 'one at the start, then each week\'s last look (was 5: a fresh read per week and for the home tab), then the home tab');
+  assert.strictEqual(masks[3], t.ctx.DOCS_GET_FIELDS_HOME, 'the home tab\'s read is a small one: its own content and the titles under it');
   assert.deepStrictEqual(docs.titles('t.0'), [WB, WA]);
   assert.deepStrictEqual(docs.titleAnywhere(/\(updating\)/), []);
 });
@@ -703,14 +717,14 @@ test('the home tab changed after the last read: Docs refuses the stale edit, so 
   } };
   t.ctx.upsertPlannerDocument_(scheduleAB(false));
   assert.strictEqual(refused, 1);
-  assert.strictEqual(reads, 4, 'the 3 reads, plus one fresh read for the home tab');
+  assert.strictEqual(reads, 5, 'the 3 reads and the home tab\'s, plus one more for the home tab');
   // Google's per-minute limit is not a stale read: it isn't retried this way (the update reports it).
   t.ctx.Docs = { Documents: { get: real.get, batchUpdate: (body, id) => {
     if (body.requests.some((r) => r.deleteParagraphBullets)) throw new Error('Quota exceeded for quota metric Write requests');
     return real.batchUpdate(body, id);
   } } };
   t.ctx.sleepDocsChunkGap_ = () => {};
-  assert.throws(() => t.ctx.rebuildHomeTab_('DOC1', 't.0', scheduleAB(false), ['Biology'], {}, new Date(), {}, real.get('DOC1', { includeTabsContent: true })), /Quota exceeded/);
+  assert.throws(() => t.ctx.rebuildHomeTab_('DOC1', 't.0', scheduleAB(false), ['Biology'], {}, new Date(), {}), /Quota exceeded/);
 });
 
 test('Docs writes are paced to 40 a minute per execution (Google allows 60), waiting only as long as needed', () => {

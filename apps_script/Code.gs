@@ -303,6 +303,22 @@ var DOCS_GET_FIELDS_WITH_PAST = 'tabs(tabProperties,' + DOCS_READ_TAB + ',childT
 var docsGetFieldsRejected_ = false; // set if Google ever refuses DOCS_GET_FIELDS; then reads are full
 
 /**
+ * What the home tab is rebuilt from, read just before it is rebuilt (see rebuildHomeTab_): the
+ * Doc's revision (so Docs refuses the rebuild if anyone edited the Doc after this read), the CLC
+ * Planner tab's content, and only the titles of the tabs under it. On top of the usual read, each
+ * paragraph says whether it is in a list, and the tab's lists say which are bulleted and which are
+ * numbered, so the Comments box keeps its lists. A table pasted inside the box is read one level
+ * deep, so its text is kept too.
+ */
+var DOCS_READ_HOME_PARAGRAPH = 'paragraph(bullet(listId,nestingLevel),elements(startIndex,endIndex,' + DOCS_READ_TEXT_RUN + ',' + DOCS_READ_DROPDOWN + '))';
+var DOCS_READ_HOME_INNER_TABLE = 'table(rows,columns,tableRows(tableCells(content(' + DOCS_READ_HOME_PARAGRAPH + '))))';
+var DOCS_READ_HOME_TABLE = 'table(rows,columns,tableRows(startIndex,endIndex,tableCells(startIndex,endIndex,' +
+  'content(startIndex,endIndex,' + DOCS_READ_HOME_PARAGRAPH + ',' + DOCS_READ_HOME_INNER_TABLE + '))))';
+var DOCS_READ_HOME_TAB = 'documentTab(documentStyle(pageSize,marginLeft,marginRight),lists,' +
+  'body/content(startIndex,endIndex,' + DOCS_READ_HOME_PARAGRAPH + ',' + DOCS_READ_HOME_TABLE + ',sectionBreak/sectionStyle/sectionType))';
+var DOCS_GET_FIELDS_HOME = 'revisionId,tabs(tabProperties,' + DOCS_READ_HOME_TAB + ',childTabs(tabProperties))';
+
+/**
  * What reformatPastWeeks reads (see readOldPastWeek_ and readNewPastWeek_): the content of the week
  * tabs inside Past weeks (the third tab level) and nothing else of the other tabs but their titles.
  * In it: the text, links, text styles and Status chips, whether a paragraph is in a list, each cell's
@@ -370,7 +386,7 @@ function docsGet_(docId, opts, noFullRead) {
  * Single batchUpdate (at most 500 requests; batchUpdateChunked_ sends BATCH_CHUNK at a time).
  * @returns {*} API reply (e.g. for addDocumentTab replies)
  */
-function docsBatchUpdate_(docId, requests) {
+function docsBatchUpdate_(docId, requests, writeControl) {
   // Docs refuses an insertText with no text ("Insert text requests must specify text to insert"),
   // and inserting nothing changes nothing, so those are left out.
   requests = (requests || []).filter(function (r) { return !(r && r.insertText && !r.insertText.text); });
@@ -383,7 +399,7 @@ function docsBatchUpdate_(docId, requests) {
     try {
       paceDocsWrites_();
       var t0 = Date.now();
-      var reply = sendDocsBatch_(docId, requests);
+      var reply = sendDocsBatch_(docId, requests, writeControl);
       if (updateStats_) {
         updateStats_.writes++;
         updateStats_.writeMs += Date.now() - t0;
@@ -414,20 +430,23 @@ var docsDropdownsViaRest_ = false;
  * dropdown with the same ID in a tab. If the REST API refuses it too, the batch was wrong for some
  * other reason, and the first error is the one reported.
  */
-function sendDocsBatch_(docId, requests) {
+function sendDocsBatch_(docId, requests, writeControl) {
   var has = function (word) {
     return requests.some(function (r) { return Object.keys(r || {}).join(' ').indexOf(word) >= 0; });
   };
-  if (docsDropdownsViaRest_ && has('Dropdown')) return docsRestBatchUpdate_(docId, requests);
+  if (docsDropdownsViaRest_ && has('Dropdown')) return docsRestBatchUpdate_(docId, requests, writeControl);
+  var body = { requests: requests };
+  // { requiredRevisionId }: Docs refuses the whole batch if the Doc changed after that revision.
+  if (writeControl) body.writeControl = writeControl;
   try {
-    return Docs.Documents.batchUpdate({ requests: requests }, docId);
+    return Docs.Documents.batchUpdate(body, docId);
   } catch (e) {
     if (!has('createDropdownDefinition') || docsApiIsQuotaError_(e)) throw e;
     console.warn('The Advanced Docs service refused a batch with a Status dropdown (' + e + '). Trying the Docs REST API.');
     var reply;
     try {
       paceDocsWrites_();
-      reply = docsRestBatchUpdate_(docId, requests);
+      reply = docsRestBatchUpdate_(docId, requests, writeControl);
     } catch (restError) {
       if (docsApiIsQuotaError_(restError)) throw restError;
       console.warn('The Docs REST API refused it too (' + restError + ').');
@@ -442,12 +461,12 @@ function sendDocsBatch_(docId, requests) {
  * documents.batchUpdate through the Docs REST API, as the script's owner. It needs no permission the
  * script doesn't already have (Docs, and "connect to an external service").
  */
-function docsRestBatchUpdate_(docId, requests) {
+function docsRestBatchUpdate_(docId, requests, writeControl) {
   var res = UrlFetchApp.fetch('https://docs.googleapis.com/v1/documents/' + encodeURIComponent(docId) + ':batchUpdate', {
     method: 'post',
     contentType: 'application/json',
     headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
-    payload: JSON.stringify({ requests: requests }),
+    payload: JSON.stringify(writeControl ? { requests: requests, writeControl: writeControl } : { requests: requests }),
     muteHttpExceptions: true,
   });
   var code = res.getResponseCode();
@@ -775,8 +794,9 @@ function upsertPlannerDocument_(data) {
     PropertiesService.getScriptProperties().deleteProperty('filed.' + data.previousDocId);
   }
 
-  // The home tab last, so its "Open this week" link can point at this week's (new) tab.
-  rebuildHomeTab_(docId, parentTabId, data, courses, colorMap, new Date(), staffCounts, stoppedEarly ? null : nextRead);
+  // The home tab last, so its "Open this week" link can point at this week's (new) tab. It reads
+  // the home tab again first (a small read), so the Comments box is written back as it is now.
+  rebuildHomeTab_(docId, parentTabId, data, courses, colorMap, new Date(), staffCounts);
 
   return { docUrl: DocumentApp.openById(docId).getUrl(), documentId: docId, weeksDone: weeksDone.length, weeksTotal: weekKeys.length, tabs: tabCount };
 }
@@ -2039,6 +2059,10 @@ function clearTabBodyDocsApi_(docId, tabId) {
 //
 // Layout (same fonts, colors and table values as the week tabs; see LAYOUT at the top):
 //   Student name (Heading 1)
+//   ── COMMENTS (Heading 4 with a thin rule above), one help line (10 pt, #444444), then the
+//      Comments box: a one-cell table, full width, #FFF8E1, text 10 pt #212121, at least three
+//      lines tall. Staff type in it; it is written back exactly (see readCommentsBox_). When it's
+//      empty it says "Type comments here." in italic #666666.
 //   CLC PLANNER · SUPPORTED STUDY HALL (9 pt, #666666) / Last updated ... (10 pt, #444444)
 //   ── THIS WEEK · OCT 5 – OCT 11 (Heading 4 with a thin rule above)
 //      "N assignments this week · M due today or tomorrow." and "Open this week →" (a tab link)
@@ -2049,28 +2073,52 @@ var HOME_SUBTITLE = 'CLC PLANNER · SUPPORTED STUDY HALL';
 var HOME_FOOTER = 'Built by the Pomfret Civic AI Club · Questions: Cayden Auyang or Luke Ryan';
 var HOME_HOW_LINES = [
   'Each week has its own tab in the left sidebar.',
-  'Click a Status to change it. To add your own to-do, type in the "' + ADD_TODO_TEXT + '" row under any day. Notes, your own to-dos and the Weekend plan are yours: AutoPlanner never changes them.',
+  'Click a Status to change it. To add your own to-do, type in the "' + ADD_TODO_TEXT + '" row under any day. The Comments box, Notes, your own to-dos and the Weekend plan are yours: AutoPlanner never changes them.',
   'It updates every day at about 7 pm and midnight. Edits anywhere else get replaced.',
 ];
 var HOME_CLASS_HEADERS = ['Class', 'This week', 'Next due'];
 var HOME_CLASS_WIDTHS = [288, 80, 100];
 var HOME_RULE_FG = '#BFBFBF'; // thin gray rules (the text color at about 25% on white)
 
+// The Comments box, at the top of the home tab. Written in capitals like the tab's other headings;
+// found by its place (see findCommentsBox_), so the heading's case doesn't matter.
+var COMMENTS_HEADING = 'COMMENTS';
+var COMMENTS_HELP_LINE = 'For comments about this student. AutoPlanner never changes this box.';
+var COMMENTS_PLACEHOLDER = 'Type comments here.';
+var COMMENTS_BG = '#FFF8E1';
+// Three lines of 10 pt text (about 13 pt each in Docs) plus the 4 pt padding above and below.
+var COMMENTS_MIN_HEIGHT_PT = 48;
+// How often the home tab is read and rebuilt again when someone edits the Doc in between.
+var HOME_TRIES = 3;
+
 /**
- * Rebuilds the home tab. Runs after the week tabs, so "Open this week" can link to its tab. Uses
- * `readDoc` (the last week's final read) when given; if Docs refuses the edit because someone
- * changed the home tab since that read, it reads the Doc again and tries once more.
+ * Rebuilds the home tab. Runs after the week tabs, so "Open this week" can link to its tab.
+ * It reads the home tab just before (a small read), keeps what's in the Comments box, and sends
+ * the rebuild as one batch that Docs refuses if anyone edited the Doc after that read: then it
+ * reads again and builds again with their edits (up to HOME_TRIES times). If the Doc keeps
+ * changing, the home tab is left as it was until the next update, so nothing typed is lost.
  */
-function rebuildHomeTab_(docId, parentTabId, data, courses, colorMap, now, staffCounts, readDoc) {
-  if (readDoc) {
+function rebuildHomeTab_(docId, parentTabId, data, courses, colorMap, now, staffCounts) {
+  var lastErr = null;
+  for (var attempt = 0; attempt < HOME_TRIES; attempt++) {
     try {
-      return rebuildHomeTabFrom_(readDoc, docId, parentTabId, data, courses, colorMap, now, staffCounts);
+      return rebuildHomeTabFrom_(readHomeTab_(docId), docId, parentTabId, data, courses, colorMap, now, staffCounts);
     } catch (err) {
       if (docsApiIsQuotaError_(err)) throw err;
-      console.warn('Home tab: rebuilding from a fresh read (' + err + ')');
+      lastErr = err;
+      console.warn('Home tab: reading it again and rebuilding (' + err + ')');
     }
   }
-  return rebuildHomeTabFrom_(docsGet_(docId), docId, parentTabId, data, courses, colorMap, now, staffCounts);
+  if (/revision/i.test(String(lastErr))) {
+    console.warn('Home tab: the Doc kept changing during the update, so the home tab was left as it was. It is rebuilt at the next update.');
+    return;
+  }
+  throw lastErr;
+}
+
+/** The home tab's small read (see DOCS_GET_FIELDS_HOME), or a full read if Google refused a shorter one. */
+function readHomeTab_(docId) {
+  return docsGet_(docId, docsGetFieldsRejected_ ? { includeTabsContent: true } : { includeTabsContent: true, fields: DOCS_GET_FIELDS_HOME });
 }
 
 function rebuildHomeTabFrom_(doc, docId, parentTabId, data, courses, colorMap, now, staffCounts) {
@@ -2078,11 +2126,22 @@ function rebuildHomeTabFrom_(doc, docId, parentTabId, data, courses, colorMap, n
   if (!tab || !tab.documentTab || !tab.documentTab.body) return;
   var summary = homeSummary_(data, courses, now || new Date());
   summary.staffCount = (staffCounts && staffCounts[summary.weekKey]) || 0;
+  var box = readCommentsBox_(tab);
+  if (box.dropped.length) console.warn('Comments box: kept all its text, but left out ' + box.dropped.join(', ') + '.');
+  summary.comments = box.cell;
   var weekTab = findChildTabIdByTitle_(tab, buildWeekTabTitle_(summary.weekKey, summary.weekRange));
   var requests = homeClearRequests_(tab, parentTabId).concat(
     buildHomeTabRequests_(parentTabId, summary, weekTab, tabContentWidth_(tab), colorMap)
   );
-  batchUpdateChunked_(docId, requests);
+  // One batch, so the box is never deleted without being written back. Only a box with hundreds
+  // of differently styled bits goes over 500 requests; then the first part is still checked.
+  var control = doc.revisionId ? { requiredRevisionId: doc.revisionId } : null;
+  if (requests.length <= 500) {
+    docsBatchUpdate_(docId, requests, control);
+  } else {
+    docsBatchUpdate_(docId, requests.slice(0, BATCH_CHUNK), control);
+    batchUpdateChunked_(docId, requests.slice(BATCH_CHUNK));
+  }
 }
 
 /** Deletes everything in the tab and resets the one paragraph that is left to plain text. */
@@ -2164,7 +2223,8 @@ function homeSummary_(data, courses, now) {
 
 /**
  * Every request that writes the home tab, in order, starting from one empty paragraph at index 1.
- * Pure, like buildWeekTabRequests_: text first, then the class table, then the rest of the text.
+ * Pure, like buildWeekTabRequests_: text first, then the class table, then the rest of the text,
+ * then the Comments box under the name (summary.comments: what was in it, or null for empty).
  */
 function buildHomeTabRequests_(tabId, summary, weekTabId, contentWidth, colorMap) {
   var reqs = [];
@@ -2250,7 +2310,241 @@ function buildHomeTabRequests_(tabId, summary, weekTabId, contentWidth, colorMap
   text(bStart[1], bEnd(3), { foregroundColor: color(DATA_FG) }, 'foregroundColor');
   para(bStart[4], bEnd(4) + 1, { spaceAbove: pt(28) }, 'spaceAbove');
   text(bStart[4], bEnd(4), { fontSize: pt(9), foregroundColor: color(MUTED_FG) }, 'fontSize,foregroundColor');
+
+  // 4. The Comments box, right under the name. It goes in last, so the requests above (checked
+  // against the live Docs API) are unchanged, and its lists, made last of all, can't move them.
+  appendCommentsBox_(reqs, tabId, lineEnd(0), summary.comments || null, contentWidth);
   return reqs;
+}
+
+// ---- The Comments box --------------------------------------------------------------------------
+// A box at the top of the home tab for comments about the student. The home tab is rebuilt from
+// scratch on every update, so the box is read first and written back exactly: every paragraph and
+// line break, links, bold, italic, underline, strikethrough, text color, highlight, and bulleted or
+// numbered lists. Its text is always 10 pt. A box is { text, runs, lists }: a rich cell (see
+// readRichCell_) and, for each paragraph, its list ({ kind: 'BULLET' or 'NUMBER', level }) or null.
+
+/** True for the home tab's Class | This week | Next due table. */
+function isHomeClassTable_(table) {
+  var first = table && table.tableRows && table.tableRows[0] && (table.tableRows[0].tableCells || [])[0];
+  return (table.columns || 0) === HOME_CLASS_HEADERS.length && !!first && readRichCell_(first).text.trim() === HOME_CLASS_HEADERS[0];
+}
+
+/**
+ * The Comments box in a home tab, found by its place, not its text: the first table under the
+ * Comments heading that isn't the class table. If staff moved the box somewhere else or deleted
+ * the heading, it's the first table in the tab that isn't the class table. null if there's none
+ * (a Doc from before the box, or staff deleted it): then the box comes back empty.
+ */
+function findCommentsBox_(tabJson) {
+  var content = (tabJson && tabJson.documentTab && tabJson.documentTab.body && tabJson.documentTab.body.content) || [];
+  var tables = [];
+  var afterHeading = null;
+  var headingSeen = false;
+  content.forEach(function (el) {
+    if (el.paragraph && paragraphPlainText_(el.paragraph).trim().toLowerCase() === COMMENTS_HEADING.toLowerCase()) headingSeen = true;
+    if (!el.table || isHomeClassTable_(el.table)) return;
+    tables.push(el.table);
+    if (headingSeen && !afterHeading) afterHeading = el.table;
+  });
+  return afterHeading || tables[0] || null;
+}
+
+/**
+ * What's in the Comments box: { cell, dropped }. cell is a box (see above), or null when the box is
+ * empty: missing, only white space, or only its gray "Type comments here." Text typed next to those
+ * words is kept and the words are taken out, as for "+ Add a to-do". If staff split the box into
+ * more cells or pasted a table into it, every cell's text is kept, one after the other. dropped
+ * names what couldn't be kept (pictures, chips), for the log.
+ */
+function readCommentsBox_(tabJson) {
+  var out = { cell: null, dropped: [] };
+  var table = findCommentsBox_(tabJson);
+  if (!table) return out;
+  var lists = (tabJson.documentTab && tabJson.documentTab.lists) || {};
+  var counts = { other: 0, tables: 0 };
+  var paragraphs = [];
+  (table.tableRows || []).forEach(function (row) {
+    (row.tableCells || []).forEach(function (cell) {
+      readBoxParagraphs_((cell && cell.content) || [], lists, paragraphs, counts);
+    });
+  });
+  if (counts.other) out.dropped.push(counts.other + ' picture' + (counts.other === 1 ? '' : 's') + ' or other thing' + (counts.other === 1 ? '' : 's') + " that aren't text");
+  if (counts.tables) out.dropped.push('the lines of ' + counts.tables + ' table' + (counts.tables === 1 ? '' : 's') + ' pasted into it (their text is kept as paragraphs)');
+  var kept = [];
+  paragraphs.forEach(function (p) {
+    var cell = { text: p.text, runs: p.runs };
+    if (cell.text.indexOf(COMMENTS_PLACEHOLDER) >= 0) {
+      cell = withoutPlaceholder_(cell, COMMENTS_PLACEHOLDER).cell;
+      if (!richHasText_(cell)) return;
+    }
+    kept.push({ cell: mergeRuns_(withoutBorrowedLook_(cell)), list: p.list });
+  });
+  if (!kept.some(function (p) { return richHasText_(p.cell); })) return out;
+  var box = { text: '', runs: [], lists: [] };
+  kept.forEach(function (p, i) {
+    var joined = richJoin_(i ? richJoin_(box, richText_('\n')) : box, p.cell);
+    box.text = joined.text;
+    box.runs = joined.runs;
+    box.lists.push(p.list);
+  });
+  out.cell = box;
+  return out;
+}
+
+/**
+ * Adds each paragraph in `content` (a cell's content) to `out` as { text, runs, list }. A table
+ * inside it gives its cells' paragraphs, in order. Anything in a paragraph that isn't text (a
+ * picture, a chip) is counted in counts.other; tables in counts.tables.
+ */
+function readBoxParagraphs_(content, lists, out, counts) {
+  content.forEach(function (se) {
+    if (se.table) {
+      counts.tables++;
+      (se.table.tableRows || []).forEach(function (row) {
+        (row.tableCells || []).forEach(function (cell) { readBoxParagraphs_((cell && cell.content) || [], lists, out, counts); });
+      });
+      return;
+    }
+    if (!se.paragraph) return;
+    var p = readRichCell_({ content: [se] });
+    (se.paragraph.elements || []).forEach(function (pe) { if (!pe.textRun) counts.other++; });
+    var bullet = se.paragraph.bullet;
+    p.list = bullet ? { kind: listKind_(lists, bullet), level: bullet.nestingLevel || 0 } : null;
+    out.push(p);
+  });
+}
+
+/**
+ * 'NUMBER' for a numbered list (1, a, i ...) and 'BULLET' for any other (dots, dashes, checkboxes),
+ * from the glyph of the list's nesting level. A list the read doesn't describe counts as bulleted.
+ */
+function listKind_(lists, bullet) {
+  var list = lists[bullet.listId];
+  var levels = (list && list.listProperties && list.listProperties.nestingLevels) || [];
+  var level = levels[bullet.nestingLevel || 0] || levels[0] || {};
+  var glyph = level.glyphType;
+  return glyph && glyph !== 'GLYPH_TYPE_UNSPECIFIED' && glyph !== 'NONE' ? 'NUMBER' : 'BULLET';
+}
+
+/** A rich cell with each stretch of one style as one run (fewer requests to write it back). */
+function mergeRuns_(cell) {
+  var runs = [];
+  cell.runs.slice().sort(function (a, b) { return a.s - b.s; }).forEach(function (r) {
+    var last = runs[runs.length - 1];
+    if (last && last.e === r.s && JSON.stringify(last.style) === JSON.stringify(r.style)) {
+      last.e = r.e;
+    } else {
+      runs.push({ s: r.s, e: r.e, style: r.style });
+    }
+  });
+  return { text: cell.text, runs: runs };
+}
+
+/**
+ * The requests that put the Comments heading, its help line and the box under the student's name.
+ * `at` is the index of the line break that ends the name. `box` is what to write back (see
+ * readCommentsBox_), or null for an empty box.
+ */
+function appendCommentsBox_(reqs, tabId, at, box, contentWidth) {
+  var range = function (s, e) { return { tabId: tabId, startIndex: s, endIndex: e }; };
+  var pt = function (n) { return { magnitude: n, unit: 'PT' }; };
+  var color = function (hex) { return optionalColorFromHex_(hex); };
+  var rule = { color: color(HOME_RULE_FG), width: pt(0.75), dashStyle: 'SOLID', padding: pt(8) };
+
+  // The heading and help line: new paragraphs after the name (they start out in its Heading 1).
+  var headingStart = at + 1;
+  var helpStart = headingStart + COMMENTS_HEADING.length + 1;
+  var helpEnd = helpStart + COMMENTS_HELP_LINE.length; // the help line's line break
+  reqs.push({ insertText: { text: '\n' + COMMENTS_HEADING + '\n' + COMMENTS_HELP_LINE, location: { tabId: tabId, index: at } } });
+  reqs.push({ updateParagraphStyle: { range: range(headingStart, helpStart), paragraphStyle: { namedStyleType: 'HEADING_4', borderTop: rule, spaceAbove: pt(18) }, fields: 'namedStyleType,borderTop,spaceAbove' } });
+  reqs.push({ updateParagraphStyle: { range: range(helpStart, helpEnd + 1), paragraphStyle: { namedStyleType: 'NORMAL_TEXT' }, fields: 'namedStyleType' } });
+  reqs.push(textStyleRequest_(range(helpStart, helpEnd), { fontSize: pt(HELP_FONT_PT), foregroundColor: color(HELP_FG) }, 'fontSize,foregroundColor'));
+
+  // The box: a one-cell table under the help line (positions as in appendTable_). Its paragraphs
+  // in a list below the first level start with one tab per level, which createParagraphBullets
+  // turns into the nesting level and takes out.
+  var paragraphs = box ? box.text.split('\n') : [COMMENTS_PLACEHOLDER];
+  var listOf = function (i) { return (box && box.lists && box.lists[i]) || null; };
+  var starts = []; // where each paragraph starts in the original text
+  var added = []; // tabs put in front of each paragraph
+  var pos = 0;
+  var text = paragraphs.map(function (p, i) {
+    var list = listOf(i);
+    var tabs = list ? new Array(Math.min(list.level || 0, 8) + 1).join('\t') : '';
+    starts.push(pos);
+    added.push(tabs.length);
+    pos += p.length + 1;
+    return tabs + p;
+  }).join('\n');
+  // A position in the original text, in the written text.
+  var moved = function (p, isEnd) {
+    var shift = 0;
+    starts.forEach(function (s, i) { if (isEnd ? s < p : s <= p) shift += added[i]; });
+    return p + shift;
+  };
+  var runs = box ? box.runs : [{ s: 0, e: COMMENTS_PLACEHOLDER.length, style: mutedStyle_() }];
+
+  var tableStart = helpEnd + 1;
+  var cellAt = helpEnd + 4;
+  var emptyAfter = helpEnd + 6;
+  var loc = { tabId: tabId, index: tableStart };
+  reqs.push({ insertTable: { rows: 1, columns: 1, location: { tabId: tabId, index: helpEnd } } });
+  reqs.push({ updateParagraphStyle: { range: range(emptyAfter, emptyAfter + 1), paragraphStyle: { namedStyleType: 'NORMAL_TEXT' }, fields: 'namedStyleType' } });
+  reqs.push({ insertText: { text: text, location: { tabId: tabId, index: cellAt } } });
+  reqs.push(cellStyleRequest_(tabId, tableStart, 0, 0, 1, 1, {
+    backgroundColor: color(COMMENTS_BG),
+    paddingTop: pt(CELL_PAD_TOP_BOTTOM_PT),
+    paddingBottom: pt(CELL_PAD_TOP_BOTTOM_PT),
+    paddingLeft: pt(CELL_PAD_SIDE_PT),
+    paddingRight: pt(CELL_PAD_SIDE_PT),
+    contentAlignment: 'TOP',
+  }, 'backgroundColor,paddingTop,paddingBottom,paddingLeft,paddingRight,contentAlignment'));
+  reqs.push({
+    updateTableColumnProperties: {
+      tableStartLocation: loc,
+      columnIndices: [0],
+      tableColumnProperties: { widthType: 'FIXED_WIDTH', width: pt(contentWidth) },
+      fields: 'widthType,width',
+    },
+  });
+  reqs.push({
+    updateTableRowStyle: {
+      tableStartLocation: loc,
+      rowIndices: [0],
+      tableRowStyle: { minRowHeight: pt(COMMENTS_MIN_HEIGHT_PT) },
+      fields: 'minRowHeight',
+    },
+  });
+  reqs.push(textStyleRequest_(range(cellAt, cellAt + text.length + 1), { fontSize: pt(TABLE_FONT_PT), foregroundColor: color(DATA_FG) }, 'fontSize,foregroundColor'));
+  runs.forEach(function (r) {
+    var s = moved(r.s, false);
+    var e = moved(r.e, true);
+    if (e > s) reqs.push(textStyleRequest_(range(cellAt + s, cellAt + e), r.style, Object.keys(r.style).join(',')));
+  });
+
+  // Lists last, from the bottom up: taking out the tabs moves only what comes after.
+  var groups = [];
+  paragraphs.forEach(function (p, i) {
+    var list = listOf(i);
+    var last = groups[groups.length - 1];
+    if (!list) return;
+    if (last && last.end === i - 1 && last.kind === list.kind) {
+      last.end = i;
+    } else {
+      groups.push({ start: i, end: i, kind: list.kind });
+    }
+  });
+  groups.reverse().forEach(function (g) {
+    var from = cellAt + moved(starts[g.start], false);
+    var to = cellAt + moved(starts[g.end], false) + paragraphs[g.end].length + 1;
+    reqs.push({
+      createParagraphBullets: {
+        range: range(from, to),
+        bulletPreset: g.kind === 'NUMBER' ? 'NUMBERED_DECIMAL_ALPHA_ROMAN' : 'BULLET_DISC_CIRCLE_SQUARE',
+      },
+    });
+  });
 }
 
 /**
