@@ -2,6 +2,13 @@
 
 AutoPlanner helps Pomfret's Supported Study Hall staff at the Center for Learning and Collaboration (CLC). It keeps one Google Doc per student updated from Canvas so staff do not have to copy assignments by hand.
 
+## Status (as of December 11, 2026)
+
+- **Shipped:** handed to the CLC Supported Study Hall on October 5, 2026. Since then, simpler week tabs with a Status dropdown and weekend plans (#24, Nov 11), `reformatPastWeeks` for old Past weeks (#25, Nov 17) and its memory fix (#26, Dec 2), and sharing each planner with its own student as Editor (#27, Dec 3).
+- **Open:** no open pull requests. The repo does not record whether the live web app runs the version with #26 and #27, or whether `reformatPastWeeks` has finished live. The Drive sharing call from #27 had not been run live when it merged.
+- **Next:** paste `main` into the live project if it is behind, deploy a New version, run `selfTest`, and check the first nightly update that shares existing students' Docs.
+- **Waiting on:** the project owner for the paste and deploy; CLC staff for feedback after students get their Docs.
+
 ## Club workflow
 
 - This is the standalone `CivicAIClub/case-a-clc-workflow` repo. Paths start at its root. There is no `projects/` folder. The old `Civic-AI-Github-Repository` is archived; do not edit it.
