@@ -34,7 +34,7 @@ Every Doc is in the Google Drive folder **AutoPlanner – CLC Student Planners**
 - Inside the folder, each CLC teacher has their own folder, named with their full name. A student's Doc is in their CLC teacher's folder, or loose in the main folder if they don't have one (**Unassigned**).
 - The **CLC Planner** tab at the top is a one-page summary: how many assignments each class has this week, when each is next due, and a link to this week's tab. On **Saturday and Sunday** it shows the **coming week** instead, and how many assignments are due that weekend.
 - **The Comments box** sits at the very top of the CLC Planner tab, under the student's name. It's for comments about the student that should stay all term.
-  - Type anything in it: several paragraphs, links, bold or colored text, bulleted or numbered lists. AutoPlanner keeps it exactly as you leave it at every update. (Its text is always 10 pt.)
+  - Type anything in it: several paragraphs, links, bold or colored text, bulleted or numbered lists. AutoPlanner keeps it exactly as you leave it at every update. (Its text is always 10 pt.) A pasted table keeps its words as lines of text, a file or person chip keeps its name, and a picture doesn't stay.
   - When it's empty it says *Type comments here.* in gray. Just click and type; those words go away at the next update.
   - If someone deletes the box, it comes back empty at the next update. To get the words back, open **File → Version history → See version history**, click a version from before it was deleted, copy what was in the box, and paste it into the new box.
   - Students can read it (see [The student's own access](#the-students-own-access)).
