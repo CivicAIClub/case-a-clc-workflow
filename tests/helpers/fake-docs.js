@@ -240,7 +240,8 @@ function numberTab(tab) {
     });
     el.endIndex = at;
   };
-  body.content.forEach((el) => {
+  // A table pasted inside a table cell is numbered the same way, in place.
+  const element = (el) => {
     if (el.paragraph) return paragraph(el);
     if (!el.table) return; // the section break at the top of a real read
     el.startIndex = at++;
@@ -248,13 +249,14 @@ function numberTab(tab) {
       row.startIndex = at++;
       row.tableCells.forEach((cell) => {
         cell.startIndex = at++;
-        cell.content.forEach(paragraph);
+        cell.content.forEach(element);
         cell.endIndex = at;
       });
       row.endIndex = at;
     });
     el.endIndex = ++at;
-  });
+  };
+  body.content.forEach(element);
   return tab;
 }
 
