@@ -31,7 +31,7 @@ function setup(home) {
     DocumentApp: { openById: (id) => ({ setName: () => {}, getUrl: () => 'https://docs/' + id }) },
     Docs: docs.service,
   });
-  const sb = createSandbox({ files: ['apps_script/Code.gs', 'apps_script/Canvas.gs'], globals });
+  const sb = createSandbox({ files: ['apps_script/Code.gs', 'apps_script/Canvas.gs', 'apps_script/App.gs'], globals });
   sb.context.sleepDocsChunkGap_ = () => {};
   return { t: { ctx: sb.context, svc }, docs };
 }
@@ -336,4 +336,33 @@ test('reading the box: a picture or a chip is left out (and logged), a pasted ta
   const out = toPlain(t.ctx.readCommentsBox_(tab));
   assert.strictEqual(out.cell.text, 'Before the picture \ncell one\ncell two\nafter');
   assert.deepStrictEqual(out.dropped, ["1 picture or other thing that aren't text", 'the lines of 1 table pasted into it (their text is kept as paragraphs)']);
+});
+
+// ---- Task 4: selfTest's own typing and clean-up ----
+
+test('selfTest: its two paragraphs (with a link) typed at the top of the box come through two updates exactly, and the clean-up takes out only them', () => {
+  for (const before of [null, [{ pieces: [['Owner note', { bold: true }]] }, { list: 'BULLET', level: 0, pieces: [['keep me', {}]] }]]) {
+    const { t, docs } = setup();
+    update(t);
+    if (before) staffTypesInBox(docs, before);
+    const kept = boxAsSeen(docs);
+    const typed = toPlain(t.ctx.typeTestComments_('DOC1'));
+    assert.strictEqual(typed.text.split('\n').slice(0, 2).join('\n'), t.ctx.SELFTEST_COMMENT_LINES.join('\n'));
+    update(t);
+    update(t);
+    assert.deepStrictEqual(toPlain(t.ctx.readCommentsBox_(t.ctx.homeTabOf_('DOC1')).cell), typed, 'what selfTest checks');
+    const seen = boxAsSeen(docs);
+    assert.deepStrictEqual(seen[0].pieces.map((x) => x[0]), ['selfTest comment 1: kept through updates, see ', 'the school site']);
+    assert.ok(JSON.parse(seen[0].pieces[1][1]).link.url === 'https://www.pomfret.org/');
+    // An earlier selfTest that stopped midway left its paragraphs too: they go as well.
+    assert.strictEqual(t.ctx.removeTestComments_('DOC1'), 2);
+    if (before) {
+      assert.deepStrictEqual(boxAsSeen(docs), kept, 'the owner\'s own comments are untouched');
+    } else {
+      assert.strictEqual(boxText(docs), '');
+      update(t);
+      assert.strictEqual(boxText(docs), PLACEHOLDER, 'empty again');
+    }
+    assert.strictEqual(t.ctx.removeTestComments_('DOC1'), 0);
+  }
 });

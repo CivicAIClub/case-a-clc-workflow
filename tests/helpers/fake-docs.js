@@ -494,7 +494,32 @@ function applyEdit(find, r) {
       return {};
     }
     const p = paragraphAt(startIndex);
-    if (endIndex > p.el.endIndex) throw new Error('the fake Docs API only edits inside one paragraph');
+    if (endIndex >= p.el.endIndex) {
+      // Through the end of this paragraph into later ones in the same cell or body.
+      // The paragraph the range ends in (the one after the last line break it deletes).
+      const lastEl = p.list.slice(p.i).find((x) => x.endIndex > endIndex);
+      if (!lastEl) throw new Error('Invalid requests[0].deleteContentRange: The range cannot include the newline character at the end of the segment.');
+      const j = p.list.indexOf(lastEl);
+      if (p.list.slice(p.i, j + 1).some((x) => !x.paragraph)) throw new Error('the fake Docs API only joins paragraphs that sit next to each other');
+      const pieces = (el, from, to) => {
+        const out = [];
+        el.paragraph.elements.forEach((e) => {
+          const a = Math.max(from, e.startIndex);
+          const b = Math.min(to, e.endIndex);
+          if (a >= b) return;
+          if (!e.textRun) return out.push(e);
+          out.push({ textRun: { content: e.textRun.content.slice(a - e.startIndex, b - e.startIndex), textStyle: Object.assign({}, e.textRun.textStyle) } });
+        });
+        return out;
+      };
+      const elements = pieces(p.el, p.el.startIndex, startIndex).concat(pieces(lastEl, endIndex, lastEl.endIndex));
+      // Whole paragraphs deleted: the one after them is left as it was. Otherwise they join and
+      // keep the first one's style.
+      const kept = startIndex === p.el.startIndex ? lastEl : p.el;
+      kept.paragraph.elements = elements;
+      p.list.splice(p.list.indexOf(kept) === p.i ? p.i + 1 : p.i, j - p.i);
+      return {};
+    }
     const deleting = kind === 'deleteContentRange';
     if (deleting && endIndex === p.el.endIndex) {
       if (p.i < p.list.length - 1) throw new Error('the fake Docs API only edits inside one paragraph');

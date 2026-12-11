@@ -55,6 +55,12 @@
  *              italic #666666; with nothing due at all it says "No assignments due this week."
  *   Spacing:   each heading sits directly on its help line or table; exactly one empty paragraph
  *              after every table. Help lines are 10 pt, #444444.
+ *   Home tab (CLC Planner): the student's name, then the Comments box: a COMMENTS heading (like
+ *              the tab's other headings), one help line (10 pt, #444444) and a one-cell table, full
+ *              width, #FFF8E1, text 10 pt #212121, at least 48 pt tall, with the cell padding above.
+ *              Staff type in it; it's written back exactly (see readCommentsBox_). Empty, it says
+ *              "Type comments here." in italic #666666. Then the week's summary and class table
+ *              (see "The CLC Planner home tab" further down).
  *   Past weeks: a week filed before November 2026 keeps its old layout until the owner runs
  *              reformatPastWeeks (see readOldPastWeek_). It then has the same tables, colors and
  *              widths, with only By Day (the days that have rows, no blank rows, no help line) and

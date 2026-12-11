@@ -33,6 +33,12 @@ Every Doc is in the Google Drive folder **AutoPlanner – CLC Student Planners**
 - Each Doc is called "*Student Name* - CLC Assignments".
 - Inside the folder, each CLC teacher has their own folder, named with their full name. A student's Doc is in their CLC teacher's folder, or loose in the main folder if they don't have one (**Unassigned**).
 - The **CLC Planner** tab at the top is a one-page summary: how many assignments each class has this week, when each is next due, and a link to this week's tab. On **Saturday and Sunday** it shows the **coming week** instead, and how many assignments are due that weekend.
+- **The Comments box** sits at the very top of the CLC Planner tab, under the student's name. It's for comments about the student that should stay all term.
+  - Type anything in it: several paragraphs, links, bold or colored text, bulleted or numbered lists. AutoPlanner keeps it exactly as you leave it at every update. (Its text is always 10 pt.)
+  - When it's empty it says *Type comments here.* in gray. Just click and type; those words go away at the next update.
+  - If someone deletes the box, it comes back empty at the next update. To get the words back, open **File → Version history → See version history**, click a version from before it was deleted, copy what was in the box, and paste it into the new box.
+  - Students can read it (see [The student's own access](#the-students-own-access)).
+- **Google comments** (right-click → **Comment**) disappear when the planner updates, because AutoPlanner rewrites the text they're attached to. Put comments in the Comments box, or in Notes, instead.
 - Open the **Document tabs** sidebar on the left to see one tab per week under **CLC Planner**, earliest week at the top. A week with nothing due on Canvas (a break week) has no tab.
 - Each week tab has three parts:
   - **By Day** is the to-do list: Monday to Friday, each day with its Canvas assignments, your own to-dos, and a blank **+ Add a to-do** row.
@@ -49,7 +55,7 @@ Every student gets **edit access to their own Doc**, automatically. Editor is wh
 - **When:** as soon as AutoPlanner makes or finds their Doc. Students added before December 2026 get it at their next update.
 - **Only their own Doc.** It's shared with the student's Pomfret email from Canvas, never with the folder, so they can't see anyone else's planner.
 - **No email is sent.** The Doc just shows up under **Shared with me** in the student's Google Drive, listed as shared by the account that owns AutoPlanner (right now Cayden's). Tell the student where it is, or send them the link: click **Open Doc ↗** on their row and copy the address.
-- **Students can read everything in their Doc, including your Notes, comments and any tab you add.** Don't write anything in a planner that you wouldn't want the student to see. Keep private notes about a student somewhere else.
+- **Students can read everything in their Doc, including your Notes, the Comments box, comments and any tab you add.** Don't write anything in a planner that you wouldn't want the student to see. Keep private notes about a student somewhere else.
 - **They can't pass it on.** AutoPlanner turns off "Editors can change permissions and share" on each Doc it shares. That also means only AutoPlanner's owner can change who has access to that Doc: if a student should lose access, or a tutor should get it, ask the owner.
 - **AutoPlanner shares each Doc once.** If someone takes a student's access away, AutoPlanner leaves it that way. It shares again only if the student gets a new Doc (for example after theirs was deleted) or Canvas gets a new email for them.
 
