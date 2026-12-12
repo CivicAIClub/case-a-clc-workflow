@@ -1449,14 +1449,17 @@ function weekendTable_(day) {
 
 /**
  * Every table in a week tab that AutoPlanner reads: [{ rows, layout }] (see tableLayout_). The old
- * "Added by staff" table isn't one of them (see moveOldStaffRows_).
+ * "Added by staff" table and the Comments box aren't among them (see moveOldStaffRows_ and
+ * findCommentsBoxes_).
  */
 function weekTabTables_(tabJson) {
   var content = (tabJson && tabJson.documentTab && tabJson.documentTab.body && tabJson.documentTab.body.content) || [];
   var oldStaff = findOldStaffTable_(tabJson);
+  // The Comments box isn't read as a layout, even split into three or more columns (see findCommentsBoxes_).
+  var boxes = findCommentsBoxes_(tabJson);
   var out = [];
   content.forEach(function (el) {
-    var layout = el.table && el.table !== oldStaff ? tableLayout_(el.table) : null;
+    var layout = el.table && el.table !== oldStaff && boxes.indexOf(el.table) < 0 ? tableLayout_(el.table) : null;
     if (layout) out.push({ rows: el.table.tableRows || [], layout: layout });
   });
   return out;
@@ -2368,18 +2371,48 @@ var COMMENTS_MIN_HEIGHT_PT = 48;
 var COMMENTS_RULE_FG = '#BFBFBF'; // the thin gray rule above the heading, as on the home tab
 
 /**
- * The Comments box in a week tab, found by its shape, not its place: every table in the tab with
- * one or two columns, top to bottom. AutoPlanner's own tables there all have three or more (see
- * tableLayout_), so any other is the box, moved anywhere in the tab, split into two columns, or a
- * copy of it pasted. Their text all goes into the one box at the top, so nothing typed in one is
- * lost. Empty if there's none (a week from before the box, or staff deleted it): then the box
- * comes back empty.
+ * The Comments box in a week tab: every table in the tab with one or two columns, top to bottom,
+ * and every table between the COMMENTS heading and the By Day heading that isn't one AutoPlanner
+ * wrote (see isSureLayoutTable_). AutoPlanner's own tables all have three or more columns (see
+ * tableLayout_), so a one- or two-column table anywhere is the box, moved, split into two columns,
+ * or a copy of it pasted. Under its heading, the box is the box whatever its shape: staff can split
+ * it into three or more columns (Table, Insert column), which would otherwise look like a Weekend
+ * plan or By Class table, and its text would be lost. Their text all goes into the one box at the
+ * top, so nothing typed in one is lost. Empty if there's none (a week from before the box, or staff
+ * deleted it): then the box comes back empty.
  */
 function findCommentsBoxes_(tabJson) {
   var oldStaff = findOldStaffTable_(tabJson);
-  return tabBodyContent_(tabJson).filter(function (el) {
-    return el.table && el.table !== oldStaff && isCommentsBoxTable_(el.table);
+  var content = tabBodyContent_(tabJson);
+  var lineIs = function (el, words) {
+    return !!el.paragraph && paragraphPlainText_(el.paragraph).trim().toUpperCase() === words.toUpperCase();
+  };
+  var hasByDay = content.some(function (el) { return lineIs(el, BY_DAY_TITLE); });
+  var underHeading = false;
+  return content.filter(function (el) {
+    if (hasByDay && lineIs(el, COMMENTS_HEADING)) underHeading = true;
+    if (lineIs(el, BY_DAY_TITLE)) underHeading = false;
+    if (!el.table || el.table === oldStaff) return false;
+    return isCommentsBoxTable_(el.table) || (underHeading && !isSureLayoutTable_(el.table));
   }).map(function (el) { return el.table; });
+}
+
+/**
+ * True for a table AutoPlanner certainly wrote, by its column names: By Day (a Class or Course
+ * column), a Weekend plan table (Saturday or Sunday, then Assignment), or a By Class table (the
+ * class name, then Assignment and Due, or Assignment and Day in the old layout).
+ */
+function isSureLayoutTable_(table) {
+  var layout = tableLayout_(table);
+  if (!layout) return false;
+  var rows = table.tableRows || [];
+  var text = function (r, c) {
+    var cells = (rows[r] && rows[r].tableCells) || [];
+    return cells.length > c ? getCellText_(cells[c]).trim() : '';
+  };
+  if (layout.kind === 'day') return true;
+  if (layout.kind === 'weekend') return !!layout.day && text(0, 1) === WEEKEND_HEADERS[0];
+  return text(1, 0) === BY_CLASS_HEADERS[0] && (text(1, 1) === BY_CLASS_HEADERS[1] || (layout.old && text(1, 1) === 'Day'));
 }
 
 /** True for a table that is (part of) a week's Comments box: one AutoPlanner doesn't read as a layout. */
