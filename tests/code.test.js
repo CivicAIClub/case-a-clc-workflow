@@ -1751,7 +1751,7 @@ test('a week tab from before November 2026: every "Added by staff" row moves und
   assert.deepStrictEqual(todosIn(docs, t, WA).Thursday, [{ cells: asRead(t, [quizTodo()[0], 'Spanish', quizTodo()[2]]), status: 'In progress' }], 'bold, color and paragraphs came along');
   // The table itself is gone, and so is its heading.
   const tab = liveTab(docs, WA);
-  assert.deepStrictEqual(tablesIn(tab).map(kindOf), ['day', 'weekend', 'weekend', 'class']);
+  assert.deepStrictEqual(tablesIn(tab).map(kindOf), ['comments', 'day', 'weekend', 'weekend', 'class']);
   assert.strictEqual(t.ctx.findOldStaffTable_(tab), null);
   assert.ok(!JSON.stringify(tab.documentTab.body.content.filter((e) => e.paragraph)).includes('Added by staff'));
   // The next updates move nothing a second time.

@@ -209,12 +209,19 @@ function renderBlocks(blocks) {
   return content;
 }
 
-// From here on, an update's week tabs are really laid out in the fake Doc (see renderBlocks).
+// From here on, an update's week tabs are really laid out in the fake Doc (see renderBlocks), with
+// the Comments box under the heading and count line: what was in it, or its gray placeholder.
 function withRendering(t, docs) {
   const realBuild = t.ctx.buildWeekTabRequests_;
   t.ctx.buildWeekTabRequests_ = (tabId, weekKey, weekData, courses, colorMap, saved, width, staff) => {
     const blocks = JSON.parse(JSON.stringify(t.ctx.weekTabBlocks_(weekKey, weekData, courses, colorMap, saved, width, staff)));
-    docs.find(tabId).documentTab.body.content = renderBlocks(blocks);
+    const content = renderBlocks(blocks);
+    const placeholder = t.ctx.COMMENTS_PLACEHOLDER;
+    const comments = staff && staff.comments ? JSON.parse(JSON.stringify(staff.comments))
+      : { text: placeholder, runs: [{ s: 0, e: placeholder.length, style: MUTED_LOOK }] };
+    content.splice(2, 0, para(t.ctx.COMMENTS_HEADING), para(t.ctx.COMMENTS_HELP_LINE),
+      { table: { rows: 1, columns: 1, tableRows: [{ tableCells: [richCell(comments, { foregroundColor: TEXT_FG })] }] } }, para(''));
+    docs.find(tabId).documentTab.body.content = content;
     return realBuild(tabId, weekKey, weekData, courses, colorMap, saved, width, staff);
   };
 }
@@ -590,13 +597,14 @@ const statusOf = (cell) => chipOf(cell) || textOf(cell);
 // The style names on each stretch of a cell's text, in order: ['bold,foregroundColor', ...].
 const stylesOf = (cell) => elementsOf(cell).filter((e) => e.textRun && e.textRun.content !== '\n').map((e) => Object.keys(e.textRun.textStyle || {}).sort().join());
 
-// Which table this is: 'day', 'class' or 'weekend'; 'old day', 'old class' or 'old staff' for the
-// layout from before November 2026.
+// Which table this is: 'day', 'class', 'weekend' or 'comments' (a week's Comments box, one or two
+// columns); 'old day', 'old class' or 'old staff' for the layout from before November 2026.
 function kindOf(table) {
   const second = table.tableRows[0] && table.tableRows[0].tableCells[1] ? textOf(table.tableRows[0].tableCells[1]) : '';
   if (table.columns >= 6) return second === 'Course' ? 'old day' : 'old class';
   if (table.columns === 5) return 'old staff';
   if (table.columns === 3) return 'weekend';
+  if (table.columns <= 2) return 'comments';
   return second === 'Class' ? 'day' : 'class';
 }
 const weekTabs = (docs) => docs.service.Documents.get().tabs[0].childTabs;

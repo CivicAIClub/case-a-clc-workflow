@@ -1046,6 +1046,7 @@ function updateOneStudent_(id) {
         : 'Updated: ' + count + ' assignment' + (count === 1 ? '' : 's') + ' in the next ' + APP_WEEKS_AHEAD + ' weeks.',
     };
     result = { ok: true, name: student.name, message: student.last.message };
+    if (docInfo.commentsMoved) result.commentsMoved = true;
   } catch (err) {
     student = getStudent_(id) || student;
     applyTokenInfo(student);
@@ -1088,6 +1089,7 @@ function writeDocWithRecovery_(student, schedule, info) {
       info.weeksDone = res.weeksDone;
       info.weeksTotal = res.weeksTotal;
       info.tabs = res.tabs;
+      if (res.commentsMoved) info.commentsMoved = true;
     }
     return res.documentId;
   };
@@ -1278,6 +1280,8 @@ function recordResult_(runId, result, id) {
     } else {
       run.moreFailed = (run.moreFailed || 0) + 1;
     }
+    // Docs whose home tab Comments box had text that moved to a week's box this run (December 2026).
+    if (result.commentsMoved) run.commentsMoved = (run.commentsMoved || 0) + 1;
     // Canvas down or refusing for several students in a row: stop, rather than keep asking it.
     run.canvasDownStreak = result.canvasDown ? (run.canvasDownStreak || 0) + 1 : 0;
     if (run.canvasDownStreak >= APP_CANVAS_DOWN_STOP && run.queue.length) {
@@ -1308,6 +1312,11 @@ function finishRun_(runId) {
       }),
       moreFailed: run.moreFailed || 0,
     };
+    if (run.commentsMoved) {
+      summary.commentsMoved = run.commentsMoved;
+      console.log('Comments boxes: ' + run.commentsMoved + ' Doc' + (run.commentsMoved === 1 ? '' : 's') +
+        " had text in the home tab's old Comments box, now moved to the top of a week's box.");
+    }
     writeJson_('run.last', summary);
     writeJson_('run.current', null);
   });
@@ -1981,8 +1990,8 @@ var SELFTEST_TODO_INSERTED = {
 var SELFTEST_OLD_ROW = ['selfTest to-do 3 (from Added by staff)', 'Advisory', 'Wed', 'In progress', 'selfTest: belongs under Wednesday'];
 var SELFTEST_OLD_ROW_DAY = 'Wednesday';
 var SELFTEST_PLAN_TEXT = 'selfTest plan: library, 2 to 4';
-// What selfTest types in your Comments box: two paragraphs, a link in the first. Every paragraph
-// starts with the same words, so the clean-up finds them.
+// What selfTest types in this week's Comments box: two paragraphs, a link in the first. Every
+// paragraph starts with the same words, so the clean-up finds them.
 var SELFTEST_COMMENT_PREFIX = 'selfTest comment';
 var SELFTEST_COMMENT_LINES = ['selfTest comment 1: kept through updates, see the school site', 'selfTest comment 2: a second paragraph'];
 var SELFTEST_COMMENT_LINK = { words: 'the school site', url: 'https://www.pomfret.org/' };
@@ -2026,7 +2035,8 @@ function runSelfTest_(keepToken) {
   var todoDay = null; // where selfTest's to-dos go: { title, day, others }
   var chipLater = false; // the inserted to-do's row came without a Status chip
   var planBefore = null; // what the Weekend plan cell said before selfTest typed in it
-  var commentsTyped = null; // what AutoPlanner read from your Comments box right after selfTest typed in it
+  var commentsTyped = null; // what AutoPlanner read from this week's Comments box right after selfTest typed in it
+  var commentsWeeks = null; // { current, next, nextBefore }: the week tabs selfTest types in and checks
   var selfRow = null;
   var held = false;
   var selfTestStart = Date.now();
@@ -2224,10 +2234,14 @@ function runSelfTest_(keepToken) {
       return todos.length + ' to-do' + (todos.length === 1 ? '' : 's') + ' in "' + todoDay.title + '"' +
         (chipLater ? '; the inserted one is set to "' + SELFTEST_TODO_INSERTED.status + '" now' : '');
     });
-    step('comments', ['moved'], 'Doc: type two paragraphs with a link at the top of your Comments box', function () {
+    step('comments', ['moved'], "Doc: type two paragraphs with a link at the top of this week's Comments box", function () {
       removeTestComments_(docId); // anything an earlier selfTest that stopped midway left behind
-      commentsTyped = typeTestComments_(docId);
-      return '"' + SELFTEST_COMMENT_LINES.join('" and "') + '", with a link on "' + SELFTEST_COMMENT_LINK.words + '"';
+      var titles = currentWeekTitles_(docId);
+      if (!titles.length) throw new Error('no current week tab');
+      commentsWeeks = { current: titles[0], next: titles[1] || null, nextBefore: null };
+      if (commentsWeeks.next) commentsWeeks.nextBefore = readCommentsBox_(readWeekTab_(docId, commentsWeeks.next)).cell;
+      commentsTyped = typeTestComments_(docId, commentsWeeks.current);
+      return '"' + SELFTEST_COMMENT_LINES.join('" and "') + '", with a link on "' + SELFTEST_COMMENT_LINK.words + '", in "' + commentsWeeks.current + '"';
     });
     step('kept', ['followed'], 'An assignment removed from Canvas keeps its Status and Note in its week, marked "Not on Canvas" (timed)', function () {
       keepHold();
@@ -2350,7 +2364,7 @@ function runSelfTest_(keepToken) {
         return k + ' ' + (n ? Object.keys(sets[k])[0] : 'none');
       }).join(' | ') + ' (pt)';
     });
-    step('help', ['normal'], 'Every week tab reads By Day, Weekend plan, By Class, with the two help lines', function () {
+    step('help', ['normal'], 'Every week tab reads Comments, By Day, Weekend plan, By Class, with the three help lines', function () {
       var tabs = currentWeeks();
       if (!tabs.length) throw new Error('No week tabs found.');
       var order = new RegExp('^' + BY_DAY_TITLE + ' > ' + WEEKEND_TITLE + ' > ' + WEEKEND_TITLE + '( > ' + BY_CLASS_TITLE + ')*$');
@@ -2358,7 +2372,8 @@ function runSelfTest_(keepToken) {
         var body = w.tab && w.tab.documentTab && w.tab.documentTab.body;
         var lines = body ? tabBodyPlainText_(body).split('\n') : [];
         var last = -1;
-        [BY_DAY_TITLE, BY_DAY_HELP_LINE, WEEKEND_TITLE, WEEKEND_HELP_LINE, BY_CLASS_TITLE].forEach(function (line) {
+        if (!findCommentsBox_(w.tab)) throw new Error('"' + w.title + '" has no Comments box');
+        [COMMENTS_HEADING, COMMENTS_HELP_LINE, BY_DAY_TITLE, BY_DAY_HELP_LINE, WEEKEND_TITLE, WEEKEND_HELP_LINE, BY_CLASS_TITLE].forEach(function (line) {
           var at = lines.indexOf(line);
           if (at === -1) throw new Error('"' + line + '" is missing on "' + w.title + '"');
           if (at < last) throw new Error('"' + line + '" is out of place on "' + w.title + '"');
@@ -2369,7 +2384,7 @@ function runSelfTest_(keepToken) {
       });
       return tabs.length + ' tabs';
     });
-    step('home', ['normal'], 'Home tab: name, Comments box, last updated, this-week summary and class table', function () {
+    step('home', ['normal'], 'Home tab: name, last updated, this-week summary and class table, and no Comments box (each week has its own)', function () {
       var home = findTabJsonById_(doc, findRootTabIdByTitle_(doc, PARENT_TAB_TITLE));
       var body = home && home.documentTab && home.documentTab.body;
       if (!body) throw new Error('No CLC Planner tab.');
@@ -2390,10 +2405,10 @@ function runSelfTest_(keepToken) {
       if (!lines.some(function (l) { return summaryRe.test(l); })) {
         throw new Error('no this-week summary line');
       }
-      if (lines[1] !== COMMENTS_HEADING) throw new Error('the line under the name is "' + lines[1] + '", not the Comments heading');
-      var box = findCommentsBox_(home);
-      if (!box) throw new Error('no Comments box');
-      var table = (body.content || []).filter(function (el) { return el.table && el.table !== box; })[0];
+      if (lines.indexOf(COMMENTS_HEADING) !== -1) throw new Error('the home tab still has a Comments heading');
+      var tables = (body.content || []).filter(function (el) { return el.table; });
+      if (tables.length > 1) throw new Error('the home tab has ' + tables.length + ' tables; only the class table belongs there');
+      var table = tables[0];
       var rows = table ? table.table.tableRows || [] : [];
       var header = rows.length ? (rows[0].tableCells || []).map(getCellText_).join(' | ') : '';
       var wantHeader = HOME_CLASS_HEADERS.slice();
@@ -2404,14 +2419,23 @@ function runSelfTest_(keepToken) {
       }
       return expected.name + '; ' + updated + '; ' + week + '; ' + expected.rows.length + ' classes';
     });
-    step('commentskept', ['comments', 'kept', 'normal'], 'The Comments box came through two updates exactly: every paragraph, the link and the rest of what was in it', function () {
-      var box = readCommentsBox_(homeTabOf_(docId)).cell;
+    step('commentskept', ['comments', 'kept', 'normal'], "This week's Comments box came through two updates exactly (every paragraph, the link and the rest), and next week's box is as it was", function () {
+      var box = readCommentsBox_(readWeekTab_(docId, commentsWeeks.current)).cell;
       if (JSON.stringify(box) !== JSON.stringify(commentsTyped)) {
         throw new Error('the box changed. Before: ' + JSON.stringify(commentsTyped).slice(0, 300) + ' After: ' + JSON.stringify(box).slice(0, 300));
       }
       var link = box.runs.filter(function (r) { return r.style.link && r.style.link.url === SELFTEST_COMMENT_LINK.url; })[0];
       if (!link || box.text.slice(link.s, link.e) !== SELFTEST_COMMENT_LINK.words) throw new Error('the link is gone');
-      return box.text.split('\n').length + ' paragraph' + (box.text.split('\n').length === 1 ? '' : 's') + ', ' + box.runs.length + ' styled part' + (box.runs.length === 1 ? '' : 's');
+      var next = '; no next week tab to check';
+      if (commentsWeeks.next) {
+        var nextBox = readCommentsBox_(readWeekTab_(docId, commentsWeeks.next)).cell;
+        if (JSON.stringify(nextBox) !== JSON.stringify(commentsWeeks.nextBefore)) {
+          throw new Error('the box on "' + commentsWeeks.next + '" changed: ' + JSON.stringify(nextBox && nextBox.text).slice(0, 200));
+        }
+        next = '; "' + commentsWeeks.next + '" box ' + (nextBox ? 'unchanged' : 'still empty');
+      }
+      return box.text.split('\n').length + ' paragraph' + (box.text.split('\n').length === 1 ? '' : 's') + ', ' + box.runs.length + ' styled part' +
+        (box.runs.length === 1 ? '' : 's') + ' in "' + commentsWeeks.current + '"' + next;
     });
     step('past', ['normal'], 'Past weeks: ended weeks are filed under "Past weeks", newest first', function () {
       var parent = findTabJsonById_(doc, findRootTabIdByTitle_(doc, PARENT_TAB_TITLE));
@@ -2531,9 +2555,9 @@ function runSelfTest_(keepToken) {
       return '"' + original.status + '"' + (original.note ? ' and its note' : ' and no note') + ' back in ' + n + ' rows; ' +
         removed + " of selfTest's own to-dos and Weekend plan lines removed";
     });
-    step('commentsclean', ['comments'], "Clean-up: selfTest's paragraphs are out of your Comments box", function () {
+    step('commentsclean', ['comments'], "Clean-up: selfTest's paragraphs are out of this week's Comments box", function () {
       var removed = removeTestComments_(docId);
-      var left = readCommentsBox_(homeTabOf_(docId)).cell;
+      var left = readCommentsBox_(readWeekTab_(docId, commentsWeeks.current)).cell;
       if (left && left.text.indexOf(SELFTEST_COMMENT_PREFIX) >= 0) throw new Error('a selfTest paragraph is still in the box');
       return removed + ' paragraph' + (removed === 1 ? '' : 's') + ' removed' + (left ? '; what else was in the box is still there' : '; the box is empty');
     });
@@ -2595,6 +2619,7 @@ function runSelfTest_(keepToken) {
       var answers = {
         'Status and Notes': readExistingDataFromTab_,
         'to-dos and the Weekend plan': readStaffWork_,
+        'Comments box': function (tab) { return readCommentsBox_(tab); },
         'page width': tabContentWidth_,
       };
       weeks.forEach(function (w) {
@@ -2605,16 +2630,10 @@ function runSelfTest_(keepToken) {
           }
         });
       });
-      // The home tab's own read (the one it is rebuilt from) gives the same Comments box.
-      var homeId = findRootTabIdByTitle_(full, PARENT_TAB_TITLE);
-      var homeRead = findTabJsonById_(readHomeTab_(docId), homeId);
-      if (JSON.stringify(readCommentsBox_(homeRead)) !== JSON.stringify(readCommentsBox_(findTabJsonById_(full, homeId)))) {
-        throw new Error("the home tab's read gives a different Comments box. Send this line to the club.");
-      }
       var kb = function (o) { return Math.round(JSON.stringify(o).length / 1024); };
       var sec = function (x) { return (x / 2000).toFixed(1) + ' s'; };
       return 'slim ' + kb(slim) + ' KB in ' + sec(ms.slim) + ', full ' + kb(full) + ' KB in ' + sec(ms.full) +
-        ' (each the average of 2); the same Status, Notes, to-dos, Weekend plan and widths on ' + weeks.length + ' week tabs, and the same Comments box; ' +
+        ' (each the average of 2); the same Status, Notes, to-dos, Weekend plan, Comments box and widths on ' + weeks.length + ' week tabs; ' +
         kids.length + ' past week' + (kids.length === 1 ? '' : 's') + ' left out';
     });
 
@@ -3114,20 +3133,23 @@ function removeTestTodos_(docId) {
 
 // ---- selfTest helpers: the Comments box ----------------------------------------------------------
 
-/** The CLC Planner tab, read the way the home tab is rebuilt from it. */
-function homeTabOf_(docId) {
-  var doc = readHomeTab_(docId);
-  return findTabJsonById_(doc, findRootTabIdByTitle_(doc, PARENT_TAB_TITLE));
+/** The titles of the week tabs that haven't ended yet (this week first), from a fresh read. */
+function currentWeekTitles_(docId) {
+  var monday = scheduleWeekStart_(Utilities.formatDate(new Date(), APP_TIME_ZONE, 'yyyy-MM-dd'));
+  return weekTabsOf_(docsGet_(docId)).filter(function (w) {
+    var key = weekKeyFromTabTitle_(w.title);
+    return key && key >= monday;
+  }).map(function (w) { return w.title; });
 }
 
-/** The paragraphs directly in the Comments box's first cell, from a fresh read: [{ el, text }]. */
-function commentsBoxParagraphs_(docId) {
-  var home = homeTabOf_(docId);
-  var box = findCommentsBox_(home);
-  if (!box) throw new Error('your home tab has no Comments box');
+/** The paragraphs directly in a week's Comments box's first cell, from a fresh read: { tab, cell, paragraphs: [{ el, text }] }. */
+function commentsBoxParagraphs_(docId, weekTitle) {
+  var tab = readWeekTab_(docId, weekTitle);
+  var box = findCommentsBox_(tab);
+  if (!box) throw new Error('"' + weekTitle + '" has no Comments box');
   var cell = box.tableRows[0].tableCells[0];
   return {
-    home: home,
+    tab: tab,
     cell: cell,
     paragraphs: (cell.content || []).filter(function (se) { return se.paragraph; }).map(function (se) {
       return { el: se, text: paragraphPlainText_(se.paragraph) };
@@ -3136,12 +3158,12 @@ function commentsBoxParagraphs_(docId) {
 }
 
 /**
- * Types SELFTEST_COMMENT_LINES as new paragraphs at the top of the Comments box, in the box's own
- * look, with a link. Returns what AutoPlanner reads from the box right after (see readCommentsBox_).
+ * Types SELFTEST_COMMENT_LINES as new paragraphs at the top of a week's Comments box, in the box's
+ * own look, with a link. Returns what AutoPlanner reads from the box right after (see readCommentsBox_).
  */
-function typeTestComments_(docId) {
-  var found = commentsBoxParagraphs_(docId);
-  var tabId = found.home.tabProperties.tabId;
+function typeTestComments_(docId, weekTitle) {
+  var found = commentsBoxParagraphs_(docId, weekTitle);
+  var tabId = found.tab.tabProperties.tabId;
   var at = cellParagraphInsertIndex_(found.cell);
   var text = SELFTEST_COMMENT_LINES.join('\n') + '\n';
   var end = at + text.length - 1; // the new paragraphs, without the line break of the last one
@@ -3156,21 +3178,32 @@ function typeTestComments_(docId) {
       link: { url: SELFTEST_COMMENT_LINK.url }, underline: true, foregroundColor: optionalColorFromHex_(GOOGLE_LINK_FG),
     }, fields: 'link,underline,foregroundColor' } },
   ]);
-  var read = readCommentsBox_(homeTabOf_(docId)).cell;
+  var read = readCommentsBox_(readWeekTab_(docId, weekTitle)).cell;
   if (!read || read.text.indexOf(SELFTEST_COMMENT_LINES.join('\n')) !== 0) throw new Error('the box does not start with what was typed: ' + JSON.stringify(read && read.text));
   return read;
 }
 
-/** Deletes every paragraph of the Comments box that starts with "selfTest comment". Returns how many. */
+/**
+ * Deletes every paragraph that starts with "selfTest comment" from the Comments box of every week
+ * tab that hasn't ended. Returns how many.
+ */
 function removeTestComments_(docId) {
+  var removed = 0;
+  currentWeekTitles_(docId).forEach(function (title) {
+    removed += removeTestCommentsIn_(docId, title);
+  });
+  return removed;
+}
+
+function removeTestCommentsIn_(docId, weekTitle) {
   var found;
   try {
-    found = commentsBoxParagraphs_(docId);
+    found = commentsBoxParagraphs_(docId, weekTitle);
   } catch (e) {
     return 0;
   }
   var ps = found.paragraphs;
-  var tabId = found.home.tabProperties.tabId;
+  var tabId = found.tab.tabProperties.tabId;
   var requests = [];
   var removed = 0;
   // Each run of selfTest paragraphs in a row, from the bottom up, is deleted in one go.

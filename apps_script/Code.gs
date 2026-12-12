@@ -2378,8 +2378,13 @@ var COMMENTS_RULE_FG = '#BFBFBF'; // the thin gray rule above the heading, as on
 function findCommentsBoxes_(tabJson) {
   var oldStaff = findOldStaffTable_(tabJson);
   return tabBodyContent_(tabJson).filter(function (el) {
-    return el.table && el.table !== oldStaff && !tableLayout_(el.table);
+    return el.table && el.table !== oldStaff && isCommentsBoxTable_(el.table);
   }).map(function (el) { return el.table; });
+}
+
+/** True for a table that is (part of) a week's Comments box: one AutoPlanner doesn't read as a layout. */
+function isCommentsBoxTable_(table) {
+  return !tableLayout_(table);
 }
 
 /** The first of them (the box itself, right after an update), or null. */
@@ -3987,7 +3992,11 @@ function readOldPastWeek_(tabJson) {
   if (!oldOnes && !staffHeading) {
     // This layout with nothing due at all has no tables, just "By Day" and "By Class" lines.
     var bothHeadings = lines.indexOf(BY_DAY_TITLE) >= 0 && lines.indexOf(BY_CLASS_TITLE) >= 0 && lines.indexOf(OLD_TAB_LINES[0]) < 0;
-    var known = tables.length ? tables.every(function (t) { return tableLayout_(t); }) : bothHeadings;
+    // A week filed after December 2026 also has its Comments box: a table AutoPlanner doesn't read
+    // as a layout (see findCommentsBoxes_), so it doesn't make the week look old.
+    var known = tables.length
+      ? tables.some(function (t) { return tableLayout_(t); }) && tables.every(function (t) { return tableLayout_(t) || isCommentsBoxTable_(t); })
+      : bothHeadings;
     return known ? { state: 'new' } : skip(tables.length ? 'AutoPlanner can\'t tell which layout it has' : 'it has no tables');
   }
   if (oldOnes < tables.length) {
