@@ -33,19 +33,20 @@ Every Doc is in the Google Drive folder **AutoPlanner – CLC Student Planners**
 - Each Doc is called "*Student Name* - CLC Assignments".
 - Inside the folder, each CLC teacher has their own folder, named with their full name. A student's Doc is in their CLC teacher's folder, or loose in the main folder if they don't have one (**Unassigned**).
 - The **CLC Planner** tab at the top is a one-page summary: how many assignments each class has this week, when each is next due, and a link to this week's tab. On **Saturday and Sunday** it shows the **coming week** instead, and how many assignments are due that weekend.
-- **The Comments box** sits at the very top of the CLC Planner tab, under the student's name. It's for comments about the student that should stay all term.
-  - Type anything in it: several paragraphs, links, bold or colored text, bulleted or numbered lists. AutoPlanner keeps it exactly as you leave it at every update. (Its text is always 10 pt.) A pasted table keeps its words as lines of text, a file or person chip keeps its name, and a picture doesn't stay.
-  - When it's empty it says *Type comments here.* in gray. Just click and type; those words go away at the next update.
-  - If someone deletes the box, it comes back empty at the next update. To get the words back, open **File → Version history → See version history**, click a version from before it was deleted, copy what was in the box, and paste it into the new box.
-  - Students can read it (see [The student's own access](#the-students-own-access)).
-- **Google comments** (right-click → **Comment**) disappear when the planner updates, because AutoPlanner rewrites the text they're attached to. Put comments in the Comments box, or in Notes, instead.
+- **Google comments** (right-click → **Comment**) disappear when the planner updates, because AutoPlanner rewrites the text they're attached to. Put comments in the week's Comments box, or in Notes, instead.
 - Open the **Document tabs** sidebar on the left to see one tab per week under **CLC Planner**, earliest week at the top. A week with nothing due on Canvas (a break week) has no tab.
-- Each week tab has three parts:
+- Each week tab has four parts:
+  - **Comments** is a yellow box at the top of the week, under the week's dates. It's for comments about the student's week.
+    - Each week has its own box, and a new week starts with an empty one. When it's empty it says *Type comments here.* in gray. Just click and type; those words go away at the next update.
+    - Type anything in it: several paragraphs, links, bold or colored text, bulleted or numbered lists. AutoPlanner keeps it exactly as you leave it at every update. (Its text is always 10 pt.) A pasted table keeps its words as lines of text, a file or person chip keeps its name, and a picture doesn't stay.
+    - When the week ends, the box moves into **Past weeks** with its week, exactly as you left it.
+    - If someone deletes the box, it comes back empty at the next update. To get the words back, open **File → Version history → See version history**, click a version from before it was deleted, copy what was in the box, and paste it into the new box.
+    - Students can read it (see [The student's own access](#the-students-own-access)).
   - **By Day** is the to-do list: Monday to Friday, each day with its Canvas assignments, your own to-dos, and a blank **+ Add a to-do** row.
   - **Weekend plan** has a **Saturday** and a **Sunday** table (Morning, Afternoon, Evening) for you to fill in.
   - **By Class** lists the same assignments by class, with a table for every class that has work due. One line under the tables names the classes with nothing due.
 - Work due earlier in the week stays in its week until the week ends.
-- When a week ends, its tab moves into **Past weeks** (newest first), with everything in it: Status, Notes, your own to-dos and the Weekend plan. After that, AutoPlanner never changes it again.
+- When a week ends, its tab moves into **Past weeks** (newest first), with everything in it: the Comments box, Status, Notes, your own to-dos and the Weekend plan. After that, AutoPlanner never changes it again.
 - **Keep the Docs in this folder or a teacher's folder inside it.** AutoPlanner only updates Docs that are there. If one gets moved out, move it back.
 
 ### The student's own access
@@ -55,7 +56,7 @@ Every student gets **edit access to their own Doc**, automatically. Editor is wh
 - **When:** as soon as AutoPlanner makes or finds their Doc. Students added before December 2026 get it at their next update.
 - **Only their own Doc.** It's shared with the student's Pomfret email from Canvas, never with the folder, so they can't see anyone else's planner.
 - **No email is sent.** The Doc just shows up under **Shared with me** in the student's Google Drive, listed as shared by the account that owns AutoPlanner (right now Cayden's). Tell the student where it is, or send them the link: click **Open Doc ↗** on their row and copy the address.
-- **Students can read everything in their Doc, including your Notes, the Comments box, comments and any tab you add.** Don't write anything in a planner that you wouldn't want the student to see. Keep private notes about a student somewhere else.
+- **Students can read everything in their Doc, including your Notes, each week's Comments box, comments and any tab you add.** Don't write anything in a planner that you wouldn't want the student to see. Keep private notes about a student somewhere else.
 - **They can't pass it on.** AutoPlanner turns off "Editors can change permissions and share" on each Doc it shares. That also means only AutoPlanner's owner can change who has access to that Doc: if a student should lose access, or a tutor should get it, ask the owner.
 - **AutoPlanner shares each Doc once.** If someone takes a student's access away, AutoPlanner leaves it that way. It shares again only if the student gets a new Doc (for example after theirs was deleted) or Canvas gets a new email for them.
 
@@ -98,7 +99,7 @@ Each student can have a CLC teacher. The **CLC teacher** column on the page has 
 
 Each assignment is in By Day and in By Class. Change its Status or Note in either one, and the next update copies it to the other. If the two differ, the one changed last wins.
 
-Use the Notes column, not comments, for anything you want to keep. Comments on week tabs can be lost when AutoPlanner updates.
+Use the Notes column or the week's Comments box, not Google comments, for anything you want to keep. Comments on week tabs can be lost when AutoPlanner updates.
 
 AutoPlanner never changes Status or Notes, so they survive every update. If a teacher moves an assignment's due date to another week, its Status and Notes move with it, even if its old week has already gone into Past weeks (for example, overdue work given a new date). That works for up to 10 weeks.
 
