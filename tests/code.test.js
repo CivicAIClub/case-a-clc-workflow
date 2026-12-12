@@ -168,20 +168,29 @@ function goldenStaff(t) {
   return staff;
 }
 
-test('week tab: the exact requests that were checked against the live Docs API (2026-11-10)', () => {
+test('week tab: the exact requests that were checked against the live Docs API (2026-11-10), then the Comments box', () => {
   // These requests built a tab correctly in a real Google Doc on 2026-11-10: By Day with every
   // school day, one Canvas row with its Status dropdown, two to-dos staff had added (bold, red, a
   // link) with their dropdowns and a "+ Add a to-do" row under each day; the Weekend plan with a
   // Sunday afternoon typed in; By Class with one class table and one line for the class with
   // nothing due. Read back from the Doc, the Status, the Note, the to-dos and the weekend plan
   // came out exactly as written (that read is fixtures/live-week-tab-read-2026-11.json). If you
-  // change the layout, check it in a real Doc again, then regenerate this file.
+  // change the layout, check it in a real Doc again, then regenerate this file. The Comments box
+  // (December 2026) is added by requests that come after these, so these are the same.
   const t = setup();
   const courses = ['Calculus III', 'Psychology'];
   const saved = { status: { [url(2)]: 'In progress' }, notes: { [url(2)]: 'Ask about the lab report' } };
   const reqs = toPlain(t.ctx.buildWeekTabRequests_('t.kcu88lkds853', '2026-10-05', goldenWeek(), courses,
     t.ctx.buildCourseColorMap_(courses), saved, 468, goldenStaff(t)));
-  assert.strictEqual(JSON.stringify(reqs), JSON.stringify(GOLDEN));
+  assert.strictEqual(JSON.stringify(reqs.slice(0, GOLDEN.length)), JSON.stringify(GOLDEN));
+  const box = reqs.slice(GOLDEN.length);
+  assert.deepStrictEqual(box.map((r) => Object.keys(r)[0]), ['insertText', 'updateTextStyle', 'updateParagraphStyle', 'updateParagraphStyle',
+    'updateTextStyle', 'insertTable', 'updateParagraphStyle', 'insertText', 'updateTableCellStyle', 'updateTableColumnProperties',
+    'updateTableRowStyle', 'updateTextStyle', 'updateTextStyle'], 'the box adds 13 requests: heading, help line, the one-cell table and its gray placeholder');
+  const countLine = 'Week of Oct 5 – Oct 11\nAssignments in this week: 1';
+  assert.strictEqual(reqs.find((r) => r.insertText).insertText.text.indexOf(countLine), 0);
+  assert.strictEqual(box[0].insertText.location.index, 1 + countLine.length, 'right after the count line');
+  assert.strictEqual(box[0].insertText.text, '\nCOMMENTS\nComments for this week. AutoPlanner never changes this box.');
 });
 
 test('week tab: By Day (every school day, with a blank row), the Weekend plan, then a table per class with work and one line for the rest', () => {
@@ -272,14 +281,17 @@ test('week tab requests: one Status dropdown, a chip in every assignment row, wi
     assert.ok(!reqs.some((r) => r.insertText && /^(Need to Start|In progress|Done\/Submitted|Not started|Complete)$/.test(r.insertText.text)), 'Status is never typed as text');
 
     const tables = reqs.filter((r) => r.insertTable).map((r) => r.insertTable);
-    assert.deepStrictEqual(tables.map((x) => x.columns), [4, 3, 3, 4, 4], 'By Day, Saturday, Sunday, then the two classes with work');
+    assert.deepStrictEqual(tables.map((x) => x.columns), [4, 3, 3, 4, 4, 1], 'By Day, Saturday, Sunday, the two classes with work, then the Comments box (written last, at the top)');
     const byTable = {};
     reqs.filter((r) => r.updateTableColumnProperties).forEach((r) => {
       const k = r.updateTableColumnProperties.tableStartLocation.index;
       (byTable[k] = byTable[k] || []).push(r.updateTableColumnProperties.tableColumnProperties.width.magnitude);
     });
-    const sets = Object.values(byTable);
-    assert.strictEqual(sets.length, 5);
+    // In the order the tables sit in the tab: the box first, then the rest.
+    const all = Object.values(byTable);
+    assert.strictEqual(all.length, 6);
+    assert.deepStrictEqual(all[0], [width], 'the Comments box is one column, full width');
+    const sets = all.slice(1);
     sets.forEach((w) => assert.ok(Math.abs(w.reduce((a, b) => a + b, 0) - width) < 0.01, `widths ${w} sum to ${width}`));
     assert.strictEqual(sets[1][0], 80, 'the Weekend plan label column is 80 pt');
     assert.ok(Math.abs(sets[1][1] - sets[1][2]) < 0.02, 'the other two split the rest evenly');
@@ -363,12 +375,12 @@ test('home tab: the summary counts this week, today-or-tomorrow, and next due pe
   assert.deepStrictEqual(twin.rows.map((r) => [r.name, r.next]), [['Art-Lee-A', '—'], ['Art-Kim-B', '—']]);
 });
 
-test('home tab: the exact requests that were checked against the live Docs API (2026-11-10), then the Comments box', () => {
+test('home tab: the exact requests that were checked against the live Docs API (2026-11-10), and no Comments box', () => {
   // These 60 requests clear an old home tab and build this one. The building requests were sent
   // to a real Google Doc on 2026-11-10 (after the Priority legend was taken out) and made the
   // tab correctly, including the "Open this week" tab link. If you change the home tab, check it
-  // in a real Doc again, then regenerate this file. The Comments box (December 2026) is added by
-  // requests that come after these, so with the HOW THIS DOC WORKS line from then, they are the same.
+  // in a real Doc again, then regenerate this file. With the HOW THIS DOC WORKS line from then,
+  // they are the same: the home tab's Comments box (Dec 11 to this version) is gone.
   const t = setup();
   const data = homeData();
   const courses = t.ctx.plannerCourseList_(data);
@@ -380,14 +392,11 @@ test('home tab: the exact requests that were checked against the live Docs API (
   t.ctx.HOME_HOW_LINES = [now[0], 'Click a Status to change it. To add your own to-do, type in the "+ Add a to-do" row under any day. Notes, your own to-dos and the Weekend plan are yours: AutoPlanner never changes them.', now[2]];
   const live = require('./fixtures/home-tab-requests.json');
   const reqs = build();
-  assert.strictEqual(JSON.stringify(round3(reqs.slice(0, live.length))), JSON.stringify(live));
-  const box = reqs.slice(live.length);
-  assert.deepStrictEqual(box.map((r) => Object.keys(r)[0]), ['insertText', 'updateParagraphStyle', 'updateParagraphStyle', 'updateTextStyle',
-    'insertTable', 'updateParagraphStyle', 'insertText', 'updateTableCellStyle', 'updateTableColumnProperties', 'updateTableRowStyle',
-    'updateTextStyle', 'updateTextStyle'], 'the box adds 12 requests: heading, help line, the one-cell table and its gray placeholder');
-  assert.strictEqual(box[0].insertText.location.index, 14, 'right after "Avery Example", the name');
+  assert.strictEqual(JSON.stringify(round3(reqs)), JSON.stringify(live));
   t.ctx.HOME_HOW_LINES = now;
-  assert.ok(JSON.stringify(build()).includes('The Comments box, Notes, your own to-dos and the Weekend plan are yours: AutoPlanner never changes them.'));
+  const texts = build().filter((r) => r.insertText).map((r) => r.insertText.text).join('\n');
+  assert.ok(texts.includes('Click a Status to change it. To add your own to-do, type in the "+ Add a to-do" row under any day. Each week\'s Comments box, Notes, your own to-dos and the Weekend plan are yours: AutoPlanner never changes them.'));
+  assert.ok(!texts.includes('COMMENTS') && !texts.includes('Type comments here.'));
 });
 
 test('home tab: with no current-week tab there is no link, and with no classes there is no table', () => {
@@ -398,7 +407,7 @@ test('home tab: with no current-week tab there is no link, and with no classes t
   assert.match(texts, /Nothing is due this week\. 0 due today or tomorrow\./);
   assert.match(texts, /No current classes found in Canvas\./);
   assert.ok(!/Open this week/.test(texts));
-  assert.deepStrictEqual(reqs.filter((r) => r.insertTable).map((r) => r.insertTable.columns), [1], 'only the Comments box');
+  assert.deepStrictEqual(reqs.filter((r) => r.insertTable).map((r) => r.insertTable.columns), [], 'no table at all (no Comments box on the home tab)');
   assert.ok(!JSON.stringify(reqs).includes('"tabId":null'));
 });
 
@@ -1742,7 +1751,7 @@ test('a week tab from before November 2026: every "Added by staff" row moves und
   assert.deepStrictEqual(todosIn(docs, t, WA).Thursday, [{ cells: asRead(t, [quizTodo()[0], 'Spanish', quizTodo()[2]]), status: 'In progress' }], 'bold, color and paragraphs came along');
   // The table itself is gone, and so is its heading.
   const tab = liveTab(docs, WA);
-  assert.deepStrictEqual(tablesIn(tab).map(kindOf), ['day', 'weekend', 'weekend', 'class']);
+  assert.deepStrictEqual(tablesIn(tab).map(kindOf), ['comments', 'day', 'weekend', 'weekend', 'class']);
   assert.strictEqual(t.ctx.findOldStaffTable_(tab), null);
   assert.ok(!JSON.stringify(tab.documentTab.body.content.filter((e) => e.paragraph)).includes('Added by staff'));
   // The next updates move nothing a second time.

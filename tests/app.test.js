@@ -846,7 +846,7 @@ test('selfTest runs every check after a failure (unless it needs the failed one)
   assert.match(log, /FAIL By Class: a table for every class with work due, and one line naming the classes with nothing due: No week tabs found\./);
   // A check that looked at no week tab at all doesn't count as passed.
   assert.match(log, /FAIL Status is a dropdown on every assignment row, in By Day and By Class: No week tabs found\./);
-  assert.match(log, /FAIL Every week tab reads By Day, Weekend plan, By Class, with the two help lines: No week tabs found\./);
+  assert.match(log, /FAIL Every week tab reads Comments, By Day, Weekend plan, By Class, with the three help lines: No week tabs found\./);
   assert.match(log, /PASS A Doc deleted for good: Drive's message \(shown as is\): recognized as deleted: "No item with the given ID could be found"/);
   assert.match(log, /(PASS|FAIL) Doc reads are slim/, 'a check after the failures still ran');
   assert.match(log, /selfTest: FAILED \(\d+ failed, \d+ passed/);
@@ -912,7 +912,7 @@ function liveSetup() {
   // for real while one of these runs (see asStaff in fake-docs.js); the writer's own requests are
   // laid out by withRendering instead.
   for (const name of ['writeStatusAndNote_', 'setStatusChip_', 'typeTodoInBlankRow_', 'insertTodoRowBelow_', 'typeWeekendPlan_',
-    'clearTodoAssignment_', 'removeTestTodos_', 'plantOldStaffTable_']) {
+    'clearTodoAssignment_', 'removeTestTodos_', 'plantOldStaffTable_', 'typeTestComments_', 'removeTestCommentsIn_']) {
     const real = ctx[name];
     ctx[name] = (...args) => docs.asStaff(() => real(...args));
   }
@@ -946,7 +946,10 @@ const DOC_STEPS = [
   'Doc: run a normal update',
   'By Class: a table for every class with work due, and one line naming the classes with nothing due',
   'Status is a dropdown on every assignment row, in By Day and By Class',
-  'Every week tab reads By Day, Weekend plan, By Class, with the two help lines',
+  'Every week tab reads Comments, By Day, Weekend plan, By Class, with the three help lines',
+  "Doc: type two paragraphs with a link at the top of this week's Comments box",
+  "This week's Comments box came through two updates exactly (every paragraph, the link and the rest), and next week's box is as it was",
+  "Clean-up: selfTest's paragraphs are out of this week's Comments box",
   'Existing week tabs were rebuilt in place',
   'Status and Note came back with it, in exactly one week tab',
   'The to-do whose Assignment cell was cleared is gone, and the other one is still there',

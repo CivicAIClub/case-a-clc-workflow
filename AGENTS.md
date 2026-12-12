@@ -4,10 +4,10 @@ AutoPlanner helps Pomfret's Supported Study Hall staff at the Center for Learnin
 
 ## Status (as of December 11, 2026)
 
-- **Shipped:** handed to the CLC Supported Study Hall on October 5, 2026. Since then, simpler week tabs with a Status dropdown and weekend plans (#24, Nov 11), `reformatPastWeeks` for old Past weeks (#25, Nov 17) and its memory fix (#26, Dec 2), and sharing each planner with its own student as Editor (#27, Dec 3).
-- **Live:** the live project runs `main` through #27 (Version 32, deployed Dec 3). `reformatPastWeeks` finished live on Dec 2: 19 weeks converted, 0 failed. `selfTest` passed all 32 checks live on Dec 2, with one SKIP: a Doc deleted for good now comes back from Drive as "Invalid argument", which AutoPlanner doesn't treat as deleted. Sharing ran live on Dec 3 and every pilot student's Doc is shared.
-- **Open:** a Comments box at the top of each planner (Ms. Kendig, Dec 8; in progress). Recognizing a Doc deleted for good. Long class names wrap onto three lines in the Class column. `docs/handoff/CLC-quick-start.md` line 7 has the web app address in this public repo.
-- **Next:** the Comments box.
+- **Shipped:** handed to the CLC Supported Study Hall on October 5, 2026. Since then, simpler week tabs with a Status dropdown and weekend plans (#24, Nov 11), `reformatPastWeeks` for old Past weeks (#25, Nov 17) and its memory fix (#26, Dec 2), sharing each planner with its own student as Editor (#27, Dec 3), and a Comments box at the top of each planner's home tab (#29, Dec 11).
+- **Live:** the live project runs `main` through #29 (Version 33, deployed Dec 11). The home tab Comments box was tested live on Dec 11: a plain line, a bold line and a bullet came through an update, the placeholder was dropped and the gray italic turned into normal text. `selfTest` passed the deleted-Doc check live on Dec 11, since Drive's message changed back. `reformatPastWeeks` finished live on Dec 2: 19 weeks converted, 0 failed. Sharing ran live on Dec 3 and every pilot student's Doc is shared.
+- **Open:** moving the Comments box from the home tab to the top of each week tab (staff work in a week, not on the home tab; in progress). Long class names wrap onto three lines in the Class column. `docs/handoff/CLC-quick-start.md` line 7 has the web app address in this public repo.
+- **Next:** a Comments box at the top of each week tab, filed into Past weeks with its week, in place of the home tab box.
 - **Waiting on:** Cayden to merge and deploy.
 
 ## Club workflow
